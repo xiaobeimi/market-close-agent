@@ -1,0 +1,72 @@
+# Market Close Agent
+
+A local, manually triggered A-share closing workflow built with Python, LangGraph, and SQLite. It produces a fixed daily report and runs volume analyses on demand.
+
+## Quick start
+
+Run from this directory with uv and Python 3.12.
+
+```sh
+uv sync --locked --python 3.12
+uv run --locked market-close daily --watch sh600000 sz000001
+uv run --locked market-close morning
+uv run --locked market-close huijin
+uv run --locked market-close volume --symbol sh600000 --days 10
+uv run --locked market-close volume --days 10
+```
+
+- Run `daily` on a trading day from 16:00 Asia/Shanghai. The Markdown summary lists market turnover in trillions of yuan, the change from the preceding session, the median return, and closing breadth and limit counts in one sentence. The optional `--watch` list adds stock rows. Re-running for the same date reuses the SQLite snapshot and verified limit counts. Use `--refresh` for an amended close or `--date YYYY-MM-DD` to render a previously saved session.
+- `volume --symbol` fetches dated, unadjusted daily bars. Omit `--symbol` to plot market volume from your saved snapshots. The chart covers the requested number of exchange sessions and marks missing observations. Use `--end YYYY-MM-DD` to change the end date.
+- The state directory defaults to `.state/`. The database sits at `.state/market.sqlite3` and outputs at `.state/reports/`. The report is available as Markdown and versioned JSON. The chart comes with a CSV that identifies the data source for each observation.
+- Each successful `daily` run removes Markdown and JSON daily reports older than 60 calendar days. Volume charts and their CSVs are retained.
+- `morning` writes a global-market report with US indices, commodities, Bitcoin, FTSE China A50, crude oil, and exchange-published share changes for the configured broad-market ETFs.
+- `huijin` writes an inline-styled HTML report that uses exchange-published ETF shares to observe changes in broad-market ETF demand. It uses each ETF's highest daily share count published during 2025 as a reference high, then shows the current share count as a percentage of that high and the number of shares still needed to reach it. Exchange data does not identify holders, so the report does not attribute the changes directly to Central Huijin.
+
+## Sources and coverage
+
+- **Market snapshot** defaults to Tencent, with Eastmoney as fallback. The market universe is each feed's Shanghai, Shenzhen, and Beijing A-share list. Tencent omits rank timestamps, so the workflow checks the close and volume of two liquid symbols against dated quotes. Eastmoney provides timestamps on its quote rows. Coverage can differ between providers. Tencent's turnover field is reported in units of ten thousand yuan before conversion. Share volume can also differ slightly between the snapshot and dated bars because the feeds report different precision.
+- **Stock history** defaults to Sina, Tencent, then Eastmoney via AKShare. Each chart uses one provider for its dated bars. Missing sessions remain empty, including gaps from suspension, listing date, or incomplete upstream history.
+- **Trading sessions** come from the Sina Shanghai calendar. Cached coverage is reused and refreshed periodically. A date beyond published calendar coverage produces an error.
+- **Previous-session totals** use the local snapshot for the preceding exchange session, with historical totals from the Tonghuashun All A (SH/SZ/BJ) index when that snapshot is missing. Historical totals are cached in SQLite.
+- **Closing limit counts** compare each traded stock's close with its dated Tencent upper and lower limit prices. The counts cover ST and all boards in the snapshot. Stocks with no daily price limit do not contribute to either count. The report shows missing counts if the dated prices cannot be verified for all traded stocks. Older snapshots need closing limit counts that were verified and cached on their trade date.
+- **Valuation anchors** use the CSI All Share Index as a proxy for all A shares, alongside CSI 300, CSI 500, CSI 1000, CSI 2000, and STAR 50. CSI supplies rolling P/E and dividend yield. If either metric has not been published for the report date, the report falls back to the preceding exchange session and identifies the actual observation date. The P/E percentile is the share of preceding daily readings at or below the reported value over the prior ten years. A shorter uninterrupted history is labeled with its first observation. Eastmoney supplies dated 10-year Treasury yields, using the preceding U.S. close. CFETS supplies the report date's USD/CNY central parity.
+- **Stock groups** summarize traded stocks closing at or above CNY 100 and the smallest 400 traded stocks by total market capitalization. The microcap group uses capitalization available in the closing snapshot. Older snapshots without capitalization can be supplemented while the dated closing quotes remain current. Both groups report the median stock return.
+- **Index futures** use the dated CFFEX rankings for IF, IC, IM, and IH, following the aggregation in the local `share_analytics` project. The table sums published positions and daily changes across active contracts for CITIC Futures' client account and other ranked members. The net position is long minus short. If CFFEX has yet to publish any required file, run the report again after publication.
+- **Index returns** use Tencent real-time closes for seven benchmarks and the CSI intraday snapshot for CSI 2000. Tencent supplies their twenty-session history. CSI 2000 history comes from the official CSI series because Tencent and Sina do not publish that code. If the CSI intraday snapshot lacks the report-date close, CSI 2000 makes one cached Eastmoney daily-history fallback request with a ten-second minimum source interval and a persistent cooldown after rate limiting. Other index history falls back from Tencent to Sina and then the official CSI or CNI history. Eight benchmarks are ranked separately by the return from the close five or twenty exchange sessions earlier. Returns are price returns.
+- **Morning markets** use Tencent for US indices, Sina for COMEX metals, FTSE China A50, NYMEX WTI, and Brent, and CoinGecko for Bitcoin with Binance as fallback. ETF shares use the Shanghai and Shenzhen exchange APIs and include the latest available observation date.
+- **Broad-market ETF shares** are daily exchange-published outstanding shares for 11 selected ETFs, including four tracking CSI 300. The JSON report compares totals at one-, five-, and twenty-session intervals. A session is near a low when the benchmark closes within 3% of its trailing 60-session closing low, including that day's close. For each ETF, the JSON compares the frequency of day-over-day share increases on near-low and other sessions over the last 20 sessions, using dates with both required share counts and a valid low. Outstanding shares reflect all holders and can also change with splits or consolidations. Investor-specific holdings come from fund disclosures.
+
+The advance/decline/unchanged counts and median use stocks with positive volume and a reported percentage change. The JSON includes the number of traded stocks with missing returns or turnover. Share volume and yuan turnover are reported as separate metrics.
+
+Direct upstream requests are sequential and spaced one second apart per provider by default. Requests reuse a keep-alive session with a browser User-Agent. All Eastmoney sub-sources share one persisted limiter with serial access, a 1.5-to-2-second minimum interval, and conservative budgets of 40 requests per minute and 100 requests per five minutes. The CSI 2000 Eastmoney fallback has a ten-second minimum interval. A numeric or HTTP-date `Retry-After` is honored, with a persistent cooldown of at least 300 seconds after a rate-limit response or push2 disconnect. HTTP 500, 502, 503, and 504 responses retry up to three total attempts with exponential backoff and jitter, and every retry consumes the same request budget. Rate-limit responses and push2 disconnects are not retried automatically. These are client-side safety margins, not published Eastmoney quotas. An unavailable provider yields to the next configured source for that task. Stock history and calendar calls use AKShare, which manages its own internal requests. Configure routing and spacing through global flags placed before the subcommand.
+
+The CLI emits INFO-level progress logs for each major daily-report phase, including report writing and older-report cleanup.
+
+```sh
+uv run --locked market-close --market-sources tencent,eastmoney --request-interval 2 daily
+uv run --locked market-close --history-sources tencent,sina,eastmoney volume --symbol sz000001
+```
+
+## Adding LLM analysis
+
+`build_graph(service, interpret=...)` accepts an optional callable that receives the structured daily report or volume result. Its text is returned in the graph state's `interpretation` field. The CLI calculates all metrics locally and runs without a model or credentials. New analyses can be added as graph nodes that read normalized data from the service.
+
+## Verification
+
+```sh
+uv run --locked python -m unittest discover -s tests
+```
+
+Upstream references are [AKShare stock quote adapters](https://github.com/akfamily/akshare/tree/main/akshare/stock/quote), [Tonghuashun All A](https://q.10jqka.com.cn/thshy/detail/code/883957/), and [LangGraph StateGraph](https://reference.langchain.com/python/langgraph/graph/state/StateGraph).
+
+## Scheduled reports
+
+The GitHub Actions workflow runs at 08:30 UTC on weekdays, which is 16:30 Asia/Shanghai. It generates the daily report, copies Markdown and JSON into `reports/`, removes daily reports older than 60 calendar days, uploads the retained reports as a workflow artifact, and commits changed reports back to `main`.
+
+The WeChat morning workflow runs at 06:00 Asia/Shanghai Monday through Friday. It publishes the HTML, Markdown, and JSON reports into `reports/` with the same 60-day retention and commit-back behavior. Open `morning-YYYY-MM-DD.html` in a browser to copy the rendered article into the WeChat Official Accounts editor.
+
+The morning and Huijin reports use named year-end holdings as the baseline. The HTML summary shows daily fund share changes, net creation or redemption, disclosed year-end ownership, and the estimated share count as a percentage of the named year-end holding. Missing sessions pause the affected ETF. Out-of-range estimates use a fallback value when the necessary disclosures are available. The workflow commits the checkpoints to `data/huijin-holdings-state.json`. Local runs seed from that file and save their progress in `.state/` outside report retention.
+
+The initial checkpoint covers the 225 sessions through 2026-12-08. For the one-time Shanghai backfill, the [public ETF share archive](https://www.hongligu.com/national-team/etf) filled gaps in direct exchange responses and matched all 549 available direct observations. Shenzhen history was fetched from the exchange. Subsequent updates use the two exchange feeds.
+
+The HTML reports include a trend of the estimated Huijin holdings and a dual-axis comparison of ETF total shares and the SSE Composite close. Both use a rolling window of up to three years with a complete ETF sample. The comparison pairs the share total and close on the same trading date. The PNG charts are embedded in the report.

@@ -1,0 +1,1032 @@
+import json
+import logging
+from collections.abc import Callable
+from datetime import date, datetime, time, timedelta
+from fractions import Fraction
+from hashlib import sha256
+from statistics import median
+from typing import Any, TypeVar
+
+from .benchmarks import (
+    BENCHMARKS,
+    ETF_CODES,
+    LOW_WINDOW,
+    RECENT_WINDOW,
+    TRACKED_ETFS,
+    distances_from_low,
+    rank_index_returns,
+    share_statistics,
+)
+from .huijin import (
+    HUIJIN_SHARE_CONVERSIONS,
+    REFERENCE_SHARES_2025,
+    advance_holding,
+    holding_baselines,
+    holding_checkpoint,
+    huijin_reported_estimate,
+    huijin_trend_start,
+    position_rows,
+    position_summary,
+)
+from .models import (
+    SHANGHAI,
+    VALUATION_INDICES,
+    CloseLimits,
+    DataUnavailable,
+    History,
+    Quote,
+    Snapshot,
+    VolumePoint,
+)
+from .morning import MORNING_ETFS
+from .providers import Providers
+from .store import Store
+
+LOG = logging.getLogger(__name__)
+CLOSE_READY = time(16)
+MICROCAP_SIZE = 400
+VALUATION_PERCENTILE_YEARS = 10
+T = TypeVar("T")
+
+
+class MarketService:
+    def __init__(
+        self,
+        store: Store,
+        providers: Providers,
+        market_sources: tuple[str, ...],
+        history_sources: tuple[str, ...],
+        huijin_state: dict[str, dict[str, Any]] | None = None,
+    ):
+        self.store = store
+        self.providers = providers
+        self.market_sources = market_sources
+        self.history_sources = history_sources
+        self.huijin_state = {} if huijin_state is None else huijin_state
+
+    def sessions(self, end: date, today: date) -> list[str]:
+        calendar = self.store.get("calendar", "sina")
+        if (
+            not calendar
+            or today.isoformat() > calendar["dates"][-1]
+            or (today - date.fromisoformat(calendar["fetched_on"])).days >= 7
+        ):
+            try:
+                calendar = {
+                    "fetched_on": today.isoformat(),
+                    "dates": self.providers.calendar(),
+                }
+                self.store.put("calendar", "sina", calendar)
+            except DataUnavailable:
+                if not calendar or end.isoformat() > calendar["dates"][-1]:
+                    raise
+                LOG.warning(
+                    "Sina calendar refresh failed. Using cached coverage through %s",
+                    calendar["dates"][-1],
+                )
+        if not calendar["dates"][0] <= end.isoformat() <= calendar["dates"][-1]:
+            raise DataUnavailable(f"Sina calendar does not cover {end}")
+        return [day for day in calendar["dates"] if day <= end.isoformat()]
+
+    def snapshot(self, day: date, now: datetime, refresh: bool) -> Snapshot:
+        key = day.isoformat()
+        cached = self.store.get("snapshot", key)
+        if cached is not None and not refresh:
+            return cached
+        if day != now.date() or now.time() < CLOSE_READY:
+            raise DataUnavailable(
+                "A live snapshot is available only for today's session from 16:00 Asia/Shanghai"
+            )
+        if key not in self.sessions(day, now.date()):
+            raise DataUnavailable(f"{day} is not a trading session")
+        failures = []
+        for source in self.market_sources:
+            try:
+                quotes = self.providers.market(source, day)
+            except DataUnavailable as error:
+                failures.append(f"{source}: {error}")
+                LOG.warning("Market snapshot unavailable from %s: %s", source, error)
+                continue
+            snapshot = Snapshot(trade_date=key, source=source, quotes=quotes)
+            self.store.put("snapshot", key, snapshot)
+            return snapshot
+        raise DataUnavailable("No usable market snapshot. " + " | ".join(failures))
+
+    def closing_limits(
+        self, day: date, now: datetime, traded: list[Quote], refresh: bool
+    ) -> CloseLimits | None:
+        closes = sorted((row["symbol"], row["close_cny"]) for row in traded)
+        digest = sha256(json.dumps(closes).encode()).hexdigest()
+        key = f"{day}:{digest}"
+        cached = self.store.get("close_limits", key)
+        if day == now.date() and (cached is None or refresh):
+            try:
+                cached = self.providers.closing_limits(day, traded)
+                self.store.put("close_limits", key, cached)
+            except DataUnavailable as error:
+                LOG.warning("Closing price limits unavailable for %s: %s", day, error)
+        return cached
+
+    def previous_session(self, day: date, today: date) -> dict[str, Any] | None:
+        try:
+            sessions = self.sessions(day, today)
+        except DataUnavailable as error:
+            LOG.warning("Previous session unavailable for %s: %s", day, error)
+            return None
+        if len(sessions) < 2 or sessions[-1] != day.isoformat():
+            return None
+        previous = sessions[-2]
+        snapshot = self.store.get("snapshot", previous)
+        if snapshot is not None:
+            traded = [row for row in snapshot["quotes"] if row["volume_shares"]]
+            amounts = [row["turnover_cny"] for row in traded]
+            return {
+                "trade_date": previous,
+                "source": snapshot["source"],
+                "volume_shares": sum(row["volume_shares"] or 0 for row in traded),
+                "turnover_cny": (
+                    round(sum(amount for amount in amounts if amount is not None), 2)
+                    if amounts and None not in amounts
+                    else None
+                ),
+            }
+        totals = self.store.get("market_totals", previous)
+        if totals is None:
+            try:
+                totals = self.providers.market_totals(date.fromisoformat(previous))
+                self.store.put("market_totals", previous, totals)
+            except DataUnavailable as error:
+                LOG.warning("Market totals unavailable for %s: %s", previous, error)
+                return None
+        return {"trade_date": previous, "source": "ths", **totals}
+
+    def cached_daily_data(
+        self, kind: str, key: str, load: Callable[[], T | None], refresh: bool
+    ) -> T | None:
+        cached = self.store.get(kind, key)
+        if cached is not None and not refresh:
+            return cached
+        try:
+            value = load()
+            if value is not None:
+                self.store.put(kind, key, value)
+                return value
+        except DataUnavailable as error:
+            LOG.warning("%s unavailable for %s: %s", kind, key, error)
+        return cached
+
+    def index_pe_valuation(
+        self, code: str, start: date, day: date, prior_sessions: list[str]
+    ) -> dict[str, Any] | None:
+        try:
+            history = self.providers.index_pe_history(code, start, day)
+        except DataUnavailable:
+            if not prior_sessions:
+                raise
+            history = self.providers.index_pe_history(
+                code, start, date.fromisoformat(prior_sessions[-1])
+            )
+        observation = day
+        if day.isoformat() not in history and prior_sessions:
+            observation = date.fromisoformat(prior_sessions[-1])
+        observation_key = observation.isoformat()
+        pe = history.get(observation_key)
+        if pe is None:
+            return None
+        sample_sessions = [
+            session for session in prior_sessions if session < observation_key
+        ]
+        observed = [session for session in sample_sessions if session in history]
+        percentile = None
+        if observed and observed == sample_sessions[-len(observed) :]:
+            percentile = (
+                100
+                * sum(history[session] <= pe for session in observed)
+                / len(observed)
+            )
+        full_history = len(observed) == len(sample_sessions)
+        return {
+            "pe_ttm": pe,
+            "pe_date": observation_key,
+            "pe_percentile_5y": percentile if full_history else None,
+            "pe_percentile_available": percentile if not full_history else None,
+            "pe_history_start": observed[0] if observed else None,
+            "pe_history_observations": len(observed),
+        }
+
+    def index_dividend_valuation(
+        self, code: str, day: date, prior_sessions: list[str]
+    ) -> dict[str, float | str] | None:
+        value = self.providers.index_dividend_yield(code, day)
+        if value is not None:
+            return {"dividend_yield_pct": value, "dividend_date": day.isoformat()}
+        if not prior_sessions:
+            return None
+        previous = date.fromisoformat(prior_sessions[-1])
+        value = self.providers.index_dividend_yield(code, previous)
+        if value is None:
+            return None
+        return {
+            "dividend_yield_pct": value,
+            "dividend_date": previous.isoformat(),
+        }
+
+    def microcaps(
+        self, day: date, now: datetime, traded: list[Quote], refresh: bool
+    ) -> dict[str, Any] | None:
+        def calculate() -> dict[str, Any] | None:
+            cap_quotes = traded
+            if not any("market_cap_cny" in row for row in traded):
+                end = (
+                    now.date()
+                    if now.time() >= CLOSE_READY
+                    else now.date() - timedelta(days=1)
+                )
+                sessions = self.sessions(end, now.date())
+                if not sessions or sessions[-1] != day.isoformat():
+                    return None
+                closes = {row["symbol"]: row["close_cny"] for row in traded}
+                cap_quotes = [
+                    row
+                    for row in self.providers.market("tencent", day)
+                    if row["symbol"] in closes
+                    and row["close_cny"] == closes[row["symbol"]]
+                ]
+            ranked = sorted(
+                (cap, row["symbol"], row["change_pct"])
+                for row in cap_quotes
+                if (cap := row.get("market_cap_cny")) is not None and cap > 0
+            )
+            if len(ranked) != len(traded) or len(ranked) < MICROCAP_SIZE:
+                return None
+            selected = ranked[:MICROCAP_SIZE]
+            returns = [change for _, _, change in selected if change is not None]
+            return {
+                "stocks": len(selected),
+                "market_cap_coverage": len(ranked),
+                "median_market_cap_cny": median(cap for cap, _, _ in selected),
+                "median_return_pct": median(returns) if returns else None,
+            }
+
+        return self.cached_daily_data("microcaps", day.isoformat(), calculate, refresh)
+
+    def valuation_anchors(
+        self, day: date, today: date, refresh: bool
+    ) -> dict[str, Any]:
+        key = day.isoformat()
+        start = day.replace(
+            year=day.year - VALUATION_PERCENTILE_YEARS,
+            day=28 if (day.month, day.day) == (2, 29) else day.day,
+        )
+        start_key = start.isoformat()
+        try:
+            sessions = self.sessions(day, today)
+        except DataUnavailable as error:
+            LOG.warning("Valuation calendar unavailable for %s: %s", day, error)
+            sessions = []
+        prior_sessions = (
+            [session for session in sessions if start_key <= session < key]
+            if sessions and sessions[0] <= start_key
+            else []
+        )
+        indices = []
+        for code, name in VALUATION_INDICES.items():
+            index_key = f"{code}:{key}"
+            pe = self.cached_daily_data(
+                "index_pe_10y",
+                index_key,
+                lambda code=code: self.index_pe_valuation(
+                    code, start, day, prior_sessions
+                ),
+                refresh,
+            )
+            if pe is None and prior_sessions:
+                previous_key = f"{code}:{prior_sessions[-1]}"
+                cached_pe = self.store.get("index_pe_10y", previous_key)
+                if isinstance(cached_pe, dict):
+                    pe = {
+                        **cached_pe,
+                        "pe_date": cached_pe.get("pe_date") or prior_sessions[-1],
+                    }
+            dividend = self.cached_daily_data(
+                "index_dividend_observation",
+                index_key,
+                lambda code=code: self.index_dividend_valuation(
+                    code, day, prior_sessions
+                ),
+                refresh,
+            )
+            if dividend is None and prior_sessions:
+                previous_key = f"{code}:{prior_sessions[-1]}"
+                cached_dividend = self.store.get(
+                    "index_dividend_observation", previous_key
+                )
+                if isinstance(cached_dividend, dict):
+                    dividend = cached_dividend
+                else:
+                    cached_dividend = self.store.get(
+                        "index_dividend_yield", previous_key
+                    )
+                    if isinstance(cached_dividend, (int, float)):
+                        dividend = {
+                            "dividend_yield_pct": cached_dividend,
+                            "dividend_date": prior_sessions[-1],
+                        }
+            indices.append(
+                {
+                    "code": code,
+                    "name": name,
+                    "pe_ttm": None,
+                    "pe_percentile_5y": None,
+                    "pe_history_observations": 0,
+                    **(pe or {}),
+                    "dividend_yield_pct": None,
+                    "dividend_date": None,
+                    **(dividend or {}),
+                }
+            )
+        yields = self.store.get("treasury_yields", key)
+        if yields is None or refresh:
+            try:
+                yields = {**(yields or {}), **self.providers.treasury_yields(day)}
+                if "us" in yields and yields.get("cn", {}).get("date") == key:
+                    self.store.put("treasury_yields", key, yields)
+            except DataUnavailable as error:
+                LOG.warning("Treasury yields unavailable for %s: %s", day, error)
+                if yields is None:
+                    for session in reversed(
+                        [session for session in sessions if session < key]
+                    ):
+                        yields = self.store.get("treasury_yields", session)
+                        if yields:
+                            LOG.warning(
+                                "Treasury yields fallback to cached session %s", session
+                            )
+                            break
+        fx = self.cached_daily_data(
+            "usd_cny_parity", key, lambda: self.providers.usd_cny_parity(day), refresh
+        )
+        return {"indices": indices, "treasury_10y": yields or {}, "usd_cny_parity": fx}
+
+    def etf_shares_by_date(
+        self, sessions: list[str], refresh: bool
+    ) -> dict[str, dict[str, int]]:
+        shares = {session: {} for session in sessions}
+        key = sessions[-1]
+        for session in sessions:
+            previous = self.store.get("etf_shares_sse", session) or {}
+            if not ETF_CODES["sse"] <= previous.keys() or (refresh and session == key):
+                try:
+                    previous.update(
+                        self.providers.sse_etf_shares(date.fromisoformat(session))
+                    )
+                    if previous:
+                        self.store.put("etf_shares_sse", session, previous)
+                except DataUnavailable as error:
+                    LOG.warning("SSE ETF shares unavailable for %s: %s", session, error)
+            shares[session].update(previous)
+
+        szse = {
+            session: self.store.get("etf_shares_szse", session) or {}
+            for session in sessions
+        }
+        pending = [
+            session
+            for session, values in szse.items()
+            if not ETF_CODES["szse"] <= values.keys() or (refresh and session == key)
+        ]
+        if pending:
+            try:
+                incoming = self.providers.szse_etf_shares(
+                    date.fromisoformat(pending[0]), date.fromisoformat(pending[-1])
+                )
+                for session in pending:
+                    if session in incoming:
+                        szse[session].update(incoming[session])
+                        self.store.put("etf_shares_szse", session, szse[session])
+            except DataUnavailable as error:
+                LOG.warning("SZSE ETF shares unavailable for %s: %s", key, error)
+        for session, values in szse.items():
+            shares[session].update(values)
+        return shares
+
+    def benchmark_tracking(
+        self, day: date, today: date, refresh: bool
+    ) -> dict[str, Any]:
+        LOG.info("Starting benchmark index and ETF tracking for %s", day)
+        try:
+            sessions = self.sessions(day, today)[-(LOW_WINDOW + RECENT_WINDOW - 1) :]
+        except DataUnavailable as error:
+            LOG.warning("Benchmark calendar unavailable for %s: %s", day, error)
+            sessions = []
+        if not sessions or sessions[-1] != day.isoformat():
+            LOG.warning("Benchmark tracking skipped because the calendar is incomplete")
+            return {"index_rankings": rank_index_returns([], {}), "etfs": []}
+        start = date.fromisoformat(sessions[0])
+        try:
+            live_quotes = self.providers.index_quotes(day)
+        except DataUnavailable as error:
+            LOG.warning("Live index quotes unavailable for %s: %s", day, error)
+            live_quotes = {}
+        closes = {}
+        for code in BENCHMARKS:
+            cache_key = f"{code}:{day}"
+
+            def load(code: str = code) -> dict[str, float] | None:
+                prices = self.providers.index_closes(code, start, day)
+                return prices or None
+
+            cached_prices = self.store.get("benchmark_closes", cache_key)
+            prices = (
+                self.cached_daily_data(
+                    "benchmark_closes",
+                    cache_key,
+                    load,
+                    refresh or not cached_prices,
+                )
+                or {}
+            )
+            if (live_close := live_quotes.get(code)) is not None and prices.get(
+                day.isoformat()
+            ) != live_close:
+                prices = {**prices, day.isoformat(): live_close}
+                if len(prices) > 1:
+                    self.store.put("benchmark_closes", cache_key, prices)
+            if code == "932000" and day.isoformat() not in prices:
+                try:
+                    fallback = self.providers.eastmoney_index_closes(code, start, day)
+                except DataUnavailable as error:
+                    LOG.warning(
+                        "Eastmoney fallback unavailable for CSI 2000 on %s: %s",
+                        day,
+                        error,
+                    )
+                else:
+                    if day.isoformat() in fallback:
+                        prices = {**prices, **fallback}
+                        self.store.put("benchmark_closes", cache_key, prices)
+            closes[code] = prices
+        lows = {
+            code: distances_from_low(sessions, prices)
+            for code, prices in closes.items()
+        }
+        share_sessions = sessions[-(RECENT_WINDOW + 1) :]
+        LOG.info("Loading ETF share observations")
+        by_date = self.etf_shares_by_date(share_sessions, refresh)
+        etfs = []
+        for symbol, benchmark in TRACKED_ETFS.items():
+            shares = {
+                session: values[symbol]
+                for session, values in by_date.items()
+                if symbol in values
+            }
+            etfs.append(
+                {
+                    "code": symbol,
+                    "benchmark": BENCHMARKS[benchmark],
+                    **share_statistics(share_sessions, shares, lows[benchmark]),
+                }
+            )
+        LOG.info(
+            "Completed benchmark index and ETF tracking for %s (%s ETFs)",
+            day,
+            len(etfs),
+        )
+        return {"index_rankings": rank_index_returns(sessions, closes), "etfs": etfs}
+
+    def daily(
+        self, day: date, now: datetime, watchlist: list[str], refresh: bool
+    ) -> dict[str, Any]:
+        LOG.info("Starting daily report data collection for %s", day)
+        LOG.info("Loading A-share market snapshot")
+        snapshot = self.snapshot(day, now, refresh)
+        quotes = snapshot["quotes"]
+        traded = [row for row in quotes if row["volume_shares"]]
+        returns = [value for row in traded if (value := row["change_pct"]) is not None]
+        amounts = [
+            value for row in traded if (value := row["turnover_cny"]) is not None
+        ]
+        hundred_yuan = [
+            row
+            for row in traded
+            if row["close_cny"] is not None and row["close_cny"] >= 100
+        ]
+        hundred_yuan_returns = [
+            change for row in hundred_yuan if (change := row["change_pct"]) is not None
+        ]
+        by_symbol = {row["symbol"]: row for row in quotes}
+        LOG.info("Market snapshot completed with %s rows", len(quotes))
+        LOG.info("Calculating previous-session comparison")
+        previous_session = self.previous_session(day, now.date())
+        LOG.info("Calculating closing limit counts")
+        closing_limits = self.closing_limits(day, now, traded, refresh)
+        LOG.info("Loading valuation anchors")
+        valuation = self.valuation_anchors(day, now.date(), refresh)
+        LOG.info("Calculating benchmark index and ETF tracking")
+        benchmark_tracking = self.benchmark_tracking(day, now.date(), refresh)
+        LOG.info("Calculating stock groups")
+        microcaps = self.microcaps(day, now, traded, refresh)
+        LOG.info("Loading CFFEX futures positions")
+        futures_positions = self.cached_daily_data(
+            "cffex_positions",
+            day.isoformat(),
+            lambda: self.providers.futures_positions(day),
+            refresh,
+        )
+        LOG.info("Completed daily report data collection for %s", day)
+        return {
+            "schema_version": 2,
+            "trade_date": snapshot["trade_date"],
+            "universe": "SH/SZ/BJ A-shares in the selected provider's market snapshot",
+            "market_source": snapshot["source"],
+            "metrics": {
+                "listed_in_snapshot": len(quotes),
+                "traded": len(traded),
+                "missing_return": len(traded) - len(returns),
+                "missing_turnover": len(traded) - len(amounts),
+                "advancing": sum(value > 0 for value in returns),
+                "declining": sum(value < 0 for value in returns),
+                "unchanged": returns.count(0),
+                "median_return_pct": median(returns) if returns else None,
+                "total_volume_shares": sum(row["volume_shares"] or 0 for row in traded),
+                "total_turnover_cny": round(sum(amounts), 2) if amounts else None,
+            },
+            "previous_session": previous_session,
+            "closing_limits": closing_limits,
+            "valuation": valuation,
+            "benchmark_tracking": benchmark_tracking,
+            "stock_groups": {
+                "hundred_yuan": {
+                    "stocks": len(hundred_yuan),
+                    "median_return_pct": median(hundred_yuan_returns)
+                    if hundred_yuan_returns
+                    else None,
+                },
+                "microcaps": microcaps,
+            },
+            "futures_positions": futures_positions,
+            "watchlist": [
+                by_symbol.get(symbol) or {"symbol": symbol, "missing": True}
+                for symbol in watchlist
+            ],
+        }
+
+    def morning_etf_shares(self, day: date, today: date) -> list[dict[str, Any]]:
+        try:
+            sessions = [
+                session
+                for session in self.sessions(day, today)
+                if session < day.isoformat()
+            ][-10:]
+        except DataUnavailable as error:
+            LOG.warning("ETF share calendar unavailable for %s: %s", day, error)
+            sessions = []
+        observations: dict[str, dict[str, int]] = {code: {} for code in MORNING_ETFS}
+        if sessions:
+            for code, checkpoint in self.huijin_state.items():
+                observed = checkpoint["date"]
+                if code not in observations or observed not in sessions:
+                    continue
+                shares, change = checkpoint["shares"], checkpoint["change"]
+                observations[code][observed] = shares
+                index = sessions.index(observed)
+                if index and change is not None and observed not in HUIJIN_SHARE_CONVERSIONS.get(code, {}):
+                    observations[code][sessions[index - 1]] = shares - change
+            sse_codes = {
+                code
+                for code, details in MORNING_ETFS.items()
+                if details["exchange"] == "sse"
+            }
+            latest_sessions = set(sessions[-2:])
+            needed = {
+                code for code, history in observations.items() if latest_sessions - history.keys()
+            }
+            szse_needed = needed - sse_codes
+            if szse_needed:
+                for observed, values in self.szse_huijin_shares(sessions, szse_needed).items():
+                    for code, shares in values.items():
+                        observations[code][observed] = shares
+            needed &= sse_codes
+            for session in reversed(sessions):
+                if not needed:
+                    break
+                try:
+                    values = self.sse_huijin_shares(session, needed)
+                except DataUnavailable as error:
+                    LOG.warning(
+                        "SSE morning ETF shares unavailable for %s: %s",
+                        session,
+                        error,
+                    )
+                    continue
+                for code, shares in values.items():
+                    observations[code][session] = shares
+                needed = {code for code in needed if len(observations[code]) < 2}
+        rows = []
+        for code, details in MORNING_ETFS.items():
+            history = sorted(observations[code].items())
+            latest = history[-1] if history else (None, None)
+            previous = history[-2][1] if len(history) > 1 else None
+            rows.append(
+                {
+                    "code": code,
+                    "name": details["name"],
+                    "shares": latest[1],
+                    "date": latest[0],
+                    "change": latest[1] - previous
+                    if latest[1] is not None and previous is not None
+                    else None,
+                }
+            )
+        return rows
+
+    def sse_huijin_shares(self, day: str, codes: set[str]) -> dict[str, int]:
+        cached = self.store.get("huijin_sse_shares", day) or {}
+        missing = codes - cached.keys()
+        if missing:
+            try:
+                values = self.providers.sse_etf_shares(date.fromisoformat(day), missing)
+            except DataUnavailable:
+                if not cached:
+                    raise
+                LOG.warning("SSE ETF shares unavailable for %s in %s", day, sorted(missing))
+                values = {}
+            if values:
+                cached.update(values)
+                self.store.put("huijin_sse_shares", day, cached)
+        return {code: cached[code] for code in codes & cached.keys()}
+
+    def szse_huijin_shares(
+        self, sessions: list[str], codes: set[str]
+    ) -> dict[str, dict[str, int]]:
+        observed = {
+            day: self.store.get("huijin_szse_shares", day) or {} for day in sessions
+        }
+        # Short ranges avoid workbook row limits and let individual gaps be retried.
+        for start in range(0, len(sessions), 20):
+            batch = [
+                day for day in sessions[start : start + 20] if codes - observed[day].keys()
+            ]
+            if not batch:
+                continue
+            try:
+                fetched = self.providers.szse_etf_shares(
+                    date.fromisoformat(batch[0]), date.fromisoformat(batch[-1]), codes
+                )
+            except DataUnavailable as error:
+                LOG.warning("SZSE ETF shares unavailable for %s–%s: %s", batch[0], batch[-1], error)
+                continue
+            for day, values in fetched.items():
+                if day in observed and values:
+                    observed[day].update(values)
+                    self.store.put("huijin_szse_shares", day, observed[day])
+        return {
+            day: {code: values[code] for code in codes & values.keys()}
+            for day, values in observed.items()
+        }
+
+    def huijin_waterline(
+        self, day: date, recent_rows: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        LOG.info("Updating Huijin ETF checkpoints for %s", day)
+        try:
+            sessions = sorted({session for session in self.sessions(day, day) if session < day.isoformat()})
+        except DataUnavailable as error:
+            LOG.warning("Huijin trading calendar unavailable: %s", error)
+            sessions = []
+        target = sessions[-1] if sessions else None
+        baselines = holding_baselines(day.isoformat())
+        checkpoints = {
+            code: holding_checkpoint(
+                code, baseline, self.huijin_state.get(code), target or day.isoformat()
+            )
+            for code, baseline in baselines.items()
+            if baseline["total"] and baseline["named"]
+        }
+        observations: dict[str, dict[str, int]] = {code: {} for code in checkpoints}
+        exchange_codes = {
+            exchange: {
+                code for code, details in MORNING_ETFS.items()
+                if details["exchange"] == exchange and code in checkpoints
+            }
+            for exchange in ("sse", "szse")
+        }
+        if sessions:
+            oldest = min((checkpoint["date"] for checkpoint in checkpoints.values()), default=target)
+            pending = [session for session in sessions if oldest < session]
+            LOG.info("Huijin ETF checkpoint spans %d unprocessed trading sessions", len(pending))
+            sse_remaining = {
+                code for code in exchange_codes["sse"] if sessions[0] <= checkpoints[code]["date"] < target
+            }
+            for index, session in enumerate(pending, start=1):
+                if not sse_remaining:
+                    break
+                if index % 30 == 0:
+                    LOG.info("Loading SSE ETF history through %s (%d/%d)", session, index, len(pending))
+                codes = {code for code in sse_remaining if checkpoints[code]["date"] < session}
+                if not codes:
+                    continue
+                try:
+                    values = self.sse_huijin_shares(session, codes)
+                except DataUnavailable as error:
+                    LOG.warning("SSE ETF shares unavailable for %s: %s", session, error)
+                    values = {}
+                for code, shares in values.items():
+                    observations[code][session] = shares
+                # A later observation cannot be applied before this gap is filled.
+                sse_remaining.difference_update(codes - values.keys())
+            sz_codes = {
+                code for code in exchange_codes["szse"] if sessions[0] <= checkpoints[code]["date"] < target
+            }
+            if sz_codes:
+                first = min(checkpoints[code]["date"] for code in sz_codes)
+                for session, values in self.szse_huijin_shares(
+                    [session for session in sessions if session > first], sz_codes
+                ).items():
+                    for code, shares in values.items():
+                        observations[code][session] = shares
+
+        recent = {row["code"]: row for row in recent_rows}
+        results = []
+        for code, baseline in baselines.items():
+            row = recent.get(code, {})
+            checkpoint = checkpoints.get(code)
+            status = "年末基准缺失"
+            estimate = None
+            level = None
+            adjusted_base = None
+            observed_date = row.get("date")
+            observed_shares = row.get("shares")
+            daily_change = None
+            if checkpoint:
+                ownership = Fraction(baseline["named"], baseline["total"])
+                if sessions and sessions[0] <= checkpoint["date"] <= target:
+                    checkpoint, status = advance_holding(
+                        checkpoint, [session for session in sessions if session > checkpoint["date"]],
+                        observations[code], HUIJIN_SHARE_CONVERSIONS.get(code, {}),
+                        ownership=ownership,
+                    )
+                    self.huijin_state[code] = checkpoint
+                else:
+                    status = "交易日历待核对"
+                if checkpoint["date"] > baseline["date"]:
+                    raw = Fraction(checkpoint["estimate"])
+                    adjusted_named = Fraction(checkpoint["baseline_shares_adjusted"])
+                    adjusted_base = float(adjusted_named)
+                    if not observed_date or observed_date < checkpoint["date"]:
+                        observed_date = checkpoint["date"]
+                        observed_shares = checkpoint["shares"]
+                    if observed_date == checkpoint["date"]:
+                        daily_change = checkpoint["change"]
+                    raw = huijin_reported_estimate(raw, checkpoint["shares"], ownership)
+                    estimate = float(raw)
+                    level = float(raw * 100 / adjusted_named)
+            results.append({
+                "code": code,
+                "name": MORNING_ETFS[code]["name"],
+                "baseline_date": baseline["date"],
+                "baseline_named_shares": baseline["named"],
+                "baseline_total_shares": baseline["total"],
+                "holders": baseline["holders"],
+                "observed_date": observed_date,
+                "observed_shares": observed_shares,
+                "daily_change_shares": daily_change,
+                "estimate_date": (
+                    checkpoint["date"] if checkpoint and checkpoint["date"] > baseline["date"] else None
+                ),
+                "estimated_shares": estimate,
+                "adjusted_baseline_shares": adjusted_base,
+                "waterline_pct": level,
+                "status": status,
+            })
+        LOG.info("Completed Huijin ETF checkpoints for %s", day)
+        return {"target_date": target, "rows": results}
+
+    def huijin_trends(self, target: str | None) -> list[dict[str, Any]]:
+        histories = [self.huijin_state.get(code, {}).get("history", {}) for code in MORNING_ETFS]
+        if not target or not all(histories):
+            return []
+        start = huijin_trend_start(target)
+        complete = sorted(
+            day for day in set.intersection(*(set(h) for h in histories))
+            if start <= day <= target
+        )
+        if len(complete) < 2:
+            return []
+
+        cached = self.store.get("huijin_index_closes", "000001") or {}
+        missing = [day for day in complete if day not in cached]
+        if missing:
+            try:
+                closes = self.providers.index_closes(
+                    "000001", date.fromisoformat(missing[0]), date.fromisoformat(missing[-1])
+                )
+            except DataUnavailable as error:
+                LOG.warning("SSE Composite trend history unavailable: %s", error)
+            else:
+                cached.update(closes)
+                self.store.put("huijin_index_closes", "000001", cached)
+        return [
+            {
+                "date": day,
+                "fund_shares": sum(history[day][0] for history in histories),
+                "estimated_shares": sum(history[day][1] for history in histories),
+                "sse_close": cached.get(day),
+            }
+            for day in complete
+        ]
+
+    def morning(self, now: datetime) -> dict[str, Any]:
+        day = now.date()
+        LOG.info("Starting morning report data collection for %s", day)
+        LOG.info("Loading global market quotes")
+        markets = self.providers.morning_market_quotes()
+        LOG.info("Loading Bitcoin quote")
+        markets["bitcoin"] = self.providers.bitcoin_quote()
+        LOG.info("Loading morning ETF share changes")
+        etfs = self.morning_etf_shares(day, day)
+        waterline = self.huijin_waterline(day, etfs)
+        LOG.info("Completed morning report data collection for %s", day)
+        return {
+            "schema_version": 1,
+            "report_date": day.isoformat(),
+            "generated_at": now.isoformat(),
+            "markets": markets,
+            "etfs": etfs,
+            "huijin_waterline": waterline,
+            "huijin_trends": self.huijin_trends(waterline["target_date"]),
+        }
+
+    def huijin(self, now: datetime) -> dict[str, Any]:
+        day = now.date()
+        LOG.info("Starting Huijin ETF report for %s", day)
+        etfs = self.morning_etf_shares(day, day)
+        baseline_year = 2025
+        peaks = {
+            code: details["shares"] for code, details in REFERENCE_SHARES_2025.items()
+        }
+        peak_dates = {
+            code: details["date"] for code, details in REFERENCE_SHARES_2025.items()
+        }
+        rows = position_rows(etfs, peaks, peak_dates)
+        summary = position_summary(rows)
+        waterline = self.huijin_waterline(day, etfs)
+        LOG.info("Completed Huijin ETF report for %s", day)
+        return {
+            "schema_version": 1,
+            "report_date": day.isoformat(),
+            "generated_at": now.isoformat(),
+            "baseline_year": baseline_year,
+            "methodology": (
+                f"取{baseline_year}年交易所公布的全年日度最高份额作为“去年参考高点”，"
+                "回到去年高点进度＝当前份额÷去年参考高点；还差份额＝参考高点－当前份额。"
+            ),
+            "summary": summary,
+            "etfs": rows,
+            "huijin_waterline": waterline,
+            "huijin_trends": self.huijin_trends(waterline["target_date"]),
+        }
+
+    def volume(
+        self, symbol: str | None, end: date | None, days: int, now: datetime
+    ) -> list[VolumePoint]:
+        latest_date = (
+            now.date() if now.time() >= CLOSE_READY else now.date() - timedelta(days=1)
+        )
+        end = end or latest_date
+        if end > latest_date:
+            raise DataUnavailable(
+                "The requested end date has not reached the 16:00 cutoff"
+            )
+        trading_days = self.sessions(end, now.date())[-days:]
+        if len(trading_days) < days:
+            raise DataUnavailable(
+                f"The trading calendar does not cover {days} sessions ending {end}"
+            )
+        if symbol:
+            return self.stock_volume(symbol, trading_days)
+
+        points = []
+        for day in trading_days:
+            snapshot = self.store.get("snapshot", day)
+            points.append(
+                VolumePoint(
+                    trade_date=day,
+                    source=snapshot["source"] if snapshot else None,
+                    volume_shares=sum(
+                        row["volume_shares"] or 0 for row in snapshot["quotes"]
+                    )
+                    if snapshot
+                    else None,
+                )
+            )
+        if not any(point["source"] for point in points):
+            raise DataUnavailable(
+                "No market snapshots in this window. Run daily after a trading session first"
+            )
+        return points
+
+    def stock_volume(self, symbol: str, trading_days: list[str]) -> list[VolumePoint]:
+        first, last = trading_days[0], trading_days[-1]
+        wanted = set(trading_days)
+        best_source = None
+        best_bars = {}
+        histories: dict[str, History | None] = {
+            source: self.store.get("history", f"{source}:{symbol}")
+            for source in self.history_sources
+        }
+
+        def fully_cached(source: str) -> bool:
+            history = histories[source]
+            return bool(
+                history
+                and history["checked_from"] <= first
+                and any(bar["trade_date"] == last for bar in history["bars"])
+            )
+
+        for source in sorted(histories, key=fully_cached, reverse=True):
+            key = f"{source}:{symbol}"
+            cached = histories[source]
+            bars = (
+                {bar["trade_date"]: bar["volume_shares"] for bar in cached["bars"]}
+                if cached
+                else {}
+            )
+            covered = (
+                cached
+                if cached
+                and cached["checked_from"] <= first <= cached["checked_through"]
+                else None
+            )
+            if covered is None or covered["checked_through"] < last:
+                start = date.fromisoformat(first)
+                if covered:
+                    start = date.fromisoformat(covered["checked_through"]) + timedelta(
+                        days=1
+                    )
+                try:
+                    incoming = self.providers.history(
+                        source, symbol, start, date.fromisoformat(last)
+                    )
+                except DataUnavailable as error:
+                    LOG.warning(
+                        "Daily bars unavailable from %s for %s: %s",
+                        source,
+                        symbol,
+                        error,
+                    )
+                else:
+                    if incoming:
+                        # Do not mark the requested end as covered if the feed has yet to publish it.
+                        through = incoming[-1]["trade_date"]
+                        if covered:
+                            bars.update(
+                                {
+                                    bar["trade_date"]: bar["volume_shares"]
+                                    for bar in incoming
+                                }
+                            )
+                        else:
+                            bars = {
+                                bar["trade_date"]: bar["volume_shares"]
+                                for bar in incoming
+                            }
+                        self.store.put(
+                            "history",
+                            key,
+                            History(
+                                checked_from=covered["checked_from"]
+                                if covered
+                                else first,
+                                checked_through=through,
+                                bars=[
+                                    {"trade_date": day, "volume_shares": value}
+                                    for day, value in sorted(bars.items())
+                                ],
+                            ),
+                        )
+            available = {day: value for day, value in bars.items() if day in wanted}
+            if last in available:
+                best_source, best_bars = source, available
+                break
+            if available and (
+                not best_bars
+                or (max(available), len(available)) > (max(best_bars), len(best_bars))
+            ):
+                best_source, best_bars = source, available
+        if not best_bars:
+            raise DataUnavailable(
+                f"No dated daily bars for {symbol} from {first} to {last}"
+            )
+        return [
+            VolumePoint(
+                trade_date=day,
+                source=best_source if day in best_bars else None,
+                volume_shares=best_bars.get(day),
+            )
+            for day in trading_days
+        ]
+
+
+def local_now() -> datetime:
+    return datetime.now(SHANGHAI)

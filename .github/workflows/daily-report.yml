@@ -1,0 +1,85 @@
+name: Daily market close report
+
+on:
+  schedule:
+    # 08:30 UTC is 16:30 Asia/Shanghai. China does not observe daylight saving time.
+    - cron: "30 8 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-market-close-report
+  cancel-in-progress: false
+
+jobs:
+  daily-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install dependencies
+        run: uv sync --locked --python 3.12
+
+      - name: Generate daily report
+        run: uv run --locked market-close daily
+
+      - name: Publish reports and remove reports older than 60 days
+        if: always()
+        run: |
+          mkdir -p reports
+          if compgen -G ".state/reports/daily-*.md" > /dev/null; then
+            cp .state/reports/daily-*.md reports/
+          fi
+          if compgen -G ".state/reports/daily-*.json" > /dev/null; then
+            cp .state/reports/daily-*.json reports/
+          fi
+          uv run --locked python - <<'PY'
+          from datetime import datetime, timedelta
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+
+          cutoff = datetime.now(ZoneInfo("Asia/Shanghai")).date() - timedelta(days=60)
+          for path in Path("reports").glob("daily-*"):
+              if path.suffix not in {".md", ".json"}:
+                  continue
+              try:
+                  report_date = datetime.strptime(
+                      path.stem.removeprefix("daily-"), "%Y-%m-%d"
+                  ).date()
+              except ValueError:
+                  continue
+              if report_date < cutoff:
+                  path.unlink()
+          PY
+
+      - name: Upload generated reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-close-reports-${{ github.run_id }}
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 60
+
+      - name: Commit retained reports
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add reports
+          if ! git diff --cached --quiet; then
+            git commit -m "Update market close reports"
+            git push
+          fi

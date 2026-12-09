@@ -1,0 +1,1069 @@
+import json
+import unittest
+from datetime import date, datetime, timedelta
+from fractions import Fraction
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+import requests
+
+from market_close_agent.benchmarks import (
+    ETF_CODES,
+    TENCENT_INDEX_SYMBOLS,
+    distances_from_low,
+    share_statistics,
+)
+from market_close_agent.cffex import aggregate_positions, parse_position_rank
+from market_close_agent.graph import build_graph
+from market_close_agent.huijin import (
+    HUIJIN_STATE_VERSION,
+    REFERENCE_SHARES_2025,
+    advance_holding,
+    holding_baselines,
+    holding_checkpoint,
+    huijin_trend_start,
+    load_huijin_state,
+    position_rows,
+    position_summary,
+)
+from market_close_agent.models import SHANGHAI, DataUnavailable
+from market_close_agent.morning import MORNING_ETFS
+from market_close_agent.outputs import (
+    daily_report,
+    huijin_estimate_html,
+    huijin_report,
+    huijin_trends_html,
+    morning_report,
+    prune_daily_reports,
+    prune_reports,
+    volume_chart,
+)
+from market_close_agent.providers import Providers, Requests, quote
+from market_close_agent.rate_limit import EastmoneyRateLimiter, retry_after_seconds
+from market_close_agent.service import MarketService
+from market_close_agent.store import Store
+
+
+class WorkflowTest(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.store = Store(self.root / "market.sqlite3")
+        self.providers = Mock(spec=Providers)
+        self.service = MarketService(
+            self.store, self.providers, ("tencent", "eastmoney"), ("sina", "tencent")
+        )
+        self.today = date(2026, 12, 4)
+        self.now = datetime(2026, 12, 4, 17, tzinfo=SHANGHAI)
+        self.providers.calendar.return_value = [
+            "2026-12-02",
+            "2026-12-03",
+            "2026-12-04",
+        ]
+        self.providers.index_closes.return_value = {}
+        self.providers.index_quotes.return_value = {}
+        self.providers.eastmoney_index_closes.return_value = {}
+        self.providers.sse_etf_shares.return_value = {}
+        self.providers.szse_etf_shares.return_value = {}
+
+    def test_daily_fallback_report_and_closing_limit_cache(self):
+        self.providers.market.side_effect = [
+            DataUnavailable("upstream limited"),
+            [
+                quote("sh600000", "浦发银行", 10, 2, 1_000_000, 1_500_000_000_000),
+                quote("sz000001", "平安银行", 20, -1, 2_000_000, 500_000_000_000),
+                quote("bj920001", "示例", None, None, None, None),
+            ],
+        ]
+        self.providers.market_totals.return_value = {
+            "volume_shares": 240_000_000,
+            "turnover_cny": 2_500_000_000_000.0,
+        }
+        self.providers.closing_limits.side_effect = [
+            DataUnavailable("no verified response"),
+            {"up": 0, "down": 1},
+        ]
+        self.providers.calendar.return_value[:0] = [
+            "2016-12-02",
+            "2021-12-03",
+            "2021-12-06",
+        ]
+        self.providers.index_pe_history.return_value = {
+            "2021-12-04": 10.0,
+            "2021-12-06": 13.0,
+            "2026-12-02": 15.0,
+            "2026-12-03": 16.0,
+            "2026-12-04": 15.0,
+        }
+        self.providers.index_dividend_yield.return_value = 1.94
+        self.providers.treasury_yields.return_value = {
+            "cn": {"date": "2026-12-04", "percent": 1.558},
+            "us": {"date": "2026-12-03", "percent": 5.08},
+        }
+        self.providers.usd_cny_parity.return_value = 6.7050
+        self.providers.futures_positions.return_value = [
+            {
+                "scope": "中信期货代客合计",
+                "long": 40,
+                "short": 60,
+                "net": -20,
+                "long_change": 4,
+                "short_change": 2,
+                "net_change": 2,
+            },
+        ]
+        graph = build_graph(
+            self.service, interpret=lambda result: str(result["metrics"]["traded"])
+        )
+        request = {
+            "task": "daily",
+            "day": self.today,
+            "now": self.now,
+            "watchlist": ["sh600000"],
+            "refresh": False,
+        }
+        with self.assertLogs("market_close_agent.service", level="INFO") as logs:
+            output = graph.invoke(request)
+        self.assertTrue(
+            any(
+                "Completed daily report data collection" in message
+                for message in logs.output
+            )
+        )
+        result = output["result"]
+        self.assertEqual("2", output["interpretation"])
+        self.assertEqual("eastmoney", result["market_source"])
+        self.assertEqual(300_000_000, result["metrics"]["total_volume_shares"])
+        self.assertEqual(0.5, result["metrics"]["median_return_pct"])
+        self.assertEqual("2026-12-03", result["previous_session"]["trade_date"])
+        self.assertIsNone(result["closing_limits"])
+        json_path, markdown_path = daily_report(self.root, result)
+        self.assertEqual(result, json.loads(json_path.read_text()))
+        markdown = markdown_path.read_text()
+        sections = markdown.strip().split("\n\n")
+        risk_notice, title, overview, valuation_title = sections[:4]
+        self.assertEqual(
+            "**股市有风险，投资需谨慎。本文仅作为自己对市场理解的记录，"
+            "不构成任何投资建议。投资者应自行承担投资风险。**",
+            risk_notice,
+        )
+        valuation = markdown.split("## 市场估值锚\n", 1)[1].split(
+            "## 宽基指数涨跌幅\n", 1
+        )[0]
+        watch_title, watch_row = sections[-2:]
+        self.assertEqual("# 2026-12-04 A股收盘日报", title)
+        self.assertEqual(
+            "今天A股成交量2.00万亿，较上一交易日减少5000.00亿元，降幅20.00%，"
+            "涨跌幅中位数0.50%，上涨1家，下跌1家，平盘0家，涨停、跌停家数暂无。",
+            overview,
+        )
+        self.assertEqual("## 自选股", watch_title)
+        self.assertIn("浦发银行", watch_row)
+        self.assertEqual("## 市场估值锚", valuation_title)
+        self.assertIn(
+            "| 中证全指（全A代表） | 15.00倍 | 2026-12-04 | 66.67% | "
+            "自 2021-12-06 起 | 1.94% | 2026-12-04 |",
+            valuation,
+        )
+        self.assertIn(
+            "| 中国10年期国债收益率 | 1.56% | 2026-12-04 |",
+            valuation,
+        )
+        self.assertIn("| 美国10年期国债收益率 | 5.08% | 2026-12-03 |", valuation)
+        self.assertIn("| 美元兑人民币中间价 | 6.7050 | 2026-12-04 |", valuation)
+        self.assertIn("| 中证2000 |", valuation)
+        self.assertIn("| 科创50 |", valuation)
+        self.assertIn("| 百元股 | 0 | 暂无 | — |", valuation)
+        self.assertIn("| 微盘股 | 暂无 | 暂无 | 暂无 |", valuation)
+        self.assertIn("## 宽基指数涨跌幅", sections)
+        etf_section = markdown.split("## “国家队”宽基ETF份额观察\n", 1)[1]
+        etf_section = etf_section.split("## 股指期货持仓\n", 1)[0].strip()
+        self.assertEqual(
+            "**备注** 交易所接口已改为次日上午公布当日ETF份额数据，见明日早评更新。",
+            etf_section,
+        )
+        self.assertIn(
+            "| 中信期货代客合计 | 40 | 60 | -20 | +4 | +2 | +2 |",
+            markdown_path.read_text(),
+        )
+
+        recovered = graph.invoke(request)["result"]
+        self.assertEqual({"up": 0, "down": 1}, recovered["closing_limits"])
+        _, markdown_path = daily_report(self.root, recovered)
+        self.assertIn("涨停0家，跌停1家", markdown_path.read_text())
+        self.assertEqual(recovered, graph.invoke(request)["result"])
+        self.assertEqual(2, self.providers.market.call_count)
+        self.assertEqual(2, self.providers.closing_limits.call_count)
+        self.providers.market_totals.assert_called_once_with(date(2026, 12, 3))
+        self.assertEqual(6, self.providers.index_pe_history.call_count)
+        self.assertEqual(6, self.providers.index_dividend_yield.call_count)
+        self.providers.treasury_yields.assert_called_once_with(self.today)
+        self.providers.usd_cny_parity.assert_called_once_with(self.today)
+        self.providers.futures_positions.assert_called_once_with(self.today)
+
+    def test_index_valuation_falls_back_to_previous_session_with_dates(self):
+        prior_sessions = ["2026-12-02", "2026-12-03"]
+        self.providers.index_pe_history.return_value = {
+            "2026-12-02": 14.0,
+            "2026-12-03": 15.0,
+        }
+        self.assertEqual(
+            {
+                "pe_ttm": 15.0,
+                "pe_date": "2026-12-03",
+                "pe_percentile_5y": 100.0,
+                "pe_percentile_available": None,
+                "pe_history_start": "2026-12-02",
+                "pe_history_observations": 1,
+            },
+            self.service.index_pe_valuation(
+                "000985",
+                date(2021, 12, 4),
+                self.today,
+                prior_sessions,
+            ),
+        )
+        self.providers.index_dividend_yield.side_effect = lambda code, day: (
+            None if day == self.today else 2.1
+        )
+        self.assertEqual(
+            {
+                "dividend_yield_pct": 2.1,
+                "dividend_date": "2026-12-03",
+            },
+            self.service.index_dividend_valuation("000985", self.today, prior_sessions),
+        )
+
+    def test_daily_report_cleanup_removes_only_reports_older_than_60_days(self):
+        old_markdown = self.root / "daily-2026-10-08.md"
+        old_json = self.root / "daily-2026-10-08.json"
+        retained_markdown = self.root / "daily-2026-10-09.md"
+        retained_json = self.root / "daily-2026-10-09.json"
+        chart = self.root / "volume-market-2026-01-01-10.png"
+        for path in (old_markdown, old_json, retained_markdown, retained_json, chart):
+            path.write_text("test")
+
+        removed = prune_daily_reports(self.root, date(2026, 12, 8))
+
+        self.assertEqual({old_markdown, old_json}, set(removed))
+        self.assertFalse(old_markdown.exists())
+        self.assertFalse(old_json.exists())
+        self.assertTrue(retained_markdown.exists())
+        self.assertTrue(retained_json.exists())
+        self.assertTrue(chart.exists())
+
+    def test_morning_report_cleanup_uses_same_60_day_window(self):
+        old = self.root / "morning-2026-10-08.md"
+        old_html = old.with_suffix(".html")
+        retained = self.root / "morning-2026-10-09.json"
+        retained_html = retained.with_suffix(".html")
+        old.write_text("test")
+        old_html.write_text("test")
+        retained.write_text("test")
+        retained_html.write_text("test")
+
+        removed = prune_reports(self.root, date(2026, 12, 8), prefixes=("morning",))
+
+        self.assertEqual({old, old_html}, set(removed))
+        self.assertFalse(old.exists())
+        self.assertFalse(old_html.exists())
+        self.assertTrue(retained.exists())
+        self.assertTrue(retained_html.exists())
+
+    def test_valuation_uses_previous_cache_when_source_times_out(self):
+        report_day = date(2026, 12, 8)
+        previous = "2026-12-07"
+        self.providers.calendar.return_value = [
+            "2016-12-08",
+            previous,
+            report_day.isoformat(),
+        ]
+        self.store.put(
+            "index_pe_10y",
+            f"000300:{previous}",
+            {
+                "pe_ttm": 13.11,
+                "pe_percentile_5y": 68.95,
+                "pe_percentile_available": None,
+                "pe_history_start": "2021-12-07",
+                "pe_history_observations": 1211,
+            },
+        )
+        self.store.put("index_dividend_yield", f"000300:{previous}", 2.69)
+        previous_yields = {
+            "cn": {"date": previous, "percent": 1.5484},
+            "us": {"date": "2026-12-04", "percent": 5.01},
+        }
+        self.store.put("treasury_yields", previous, previous_yields)
+        self.providers.index_pe_history.side_effect = DataUnavailable("timeout")
+        self.providers.index_dividend_yield.return_value = None
+        self.providers.treasury_yields.side_effect = DataUnavailable("timeout")
+        self.providers.usd_cny_parity.return_value = None
+
+        valuation = self.service.valuation_anchors(report_day, report_day, False)
+        hs300 = next(row for row in valuation["indices"] if row["code"] == "000300")
+        self.assertEqual(13.11, hs300["pe_ttm"])
+        self.assertEqual(previous, hs300["pe_date"])
+        self.assertEqual(2.69, hs300["dividend_yield_pct"])
+        self.assertEqual(previous, hs300["dividend_date"])
+        self.assertEqual(previous_yields, valuation["treasury_10y"])
+
+    def test_benchmark_tracking_ranks_each_window_and_caches_exchange_observations(
+        self,
+    ):
+        weekdays = [
+            day.isoformat()
+            for lag in range(120, -1, -1)
+            if (day := self.today - timedelta(days=lag)).weekday() < 5
+        ]
+        self.providers.calendar.return_value = weekdays
+
+        def closes(code, start, end):
+            prices = {
+                day: 100.0
+                for day in weekdays
+                if start.isoformat() <= day <= end.isoformat()
+            }
+            if code == "000016":
+                prices[weekdays[-21]] = 90.0
+                prices[weekdays[-1]] = 101.0
+            if code == "000300":
+                prices[weekdays[-21]] = 105.0
+                prices[weekdays[-6]] = 95.0
+                prices[weekdays[-1]] = 102.0
+            return prices
+
+        self.providers.index_closes.side_effect = closes
+        self.providers.sse_etf_shares.side_effect = lambda day: {
+            code: 100 + weekdays.index(day.isoformat()) for code in ETF_CODES["sse"]
+        }
+        self.providers.szse_etf_shares.return_value = {
+            day: dict.fromkeys(ETF_CODES["szse"], 120) for day in weekdays[-21:]
+        }
+        result = self.service.benchmark_tracking(self.today, self.today, False)
+        self.assertEqual("沪深300", result["index_rankings"]["5"][0]["name"])
+        self.assertEqual("上证50", result["index_rankings"]["20"][0]["name"])
+        first = result["etfs"][0]
+        self.assertEqual({"1": 1, "5": 5, "20": 20}, first["changes"])
+        self.assertAlmostEqual(12.222222, first["distance_from_low_pct"], places=5)
+        self.assertEqual(
+            result, self.service.benchmark_tracking(self.today, self.today, False)
+        )
+        self.assertEqual(8, self.providers.index_closes.call_count)
+        self.assertEqual(2, self.providers.index_quotes.call_count)
+        self.assertEqual(21, self.providers.sse_etf_shares.call_count)
+        self.providers.szse_etf_shares.assert_called_once()
+
+    def test_benchmark_tracking_uses_eastmoney_only_for_missing_csi_2000_close(
+        self,
+    ):
+        weekdays = [
+            day.isoformat()
+            for lag in range(120, -1, -1)
+            if (day := self.today - timedelta(days=lag)).weekday() < 5
+        ]
+        self.providers.calendar.return_value = weekdays
+
+        def official_history(code, start, end):
+            return {
+                day: 100.0
+                for day in weekdays
+                if start.isoformat() <= day <= end.isoformat()
+                and not (code == "932000" and day == weekdays[-1])
+            }
+
+        self.providers.index_closes.side_effect = official_history
+        self.providers.index_quotes.return_value = {}
+        self.providers.eastmoney_index_closes.return_value = {
+            **official_history("932000", self.today - timedelta(days=30), self.today),
+            weekdays[-1]: 105.0,
+        }
+        self.providers.sse_etf_shares.return_value = {}
+        self.providers.szse_etf_shares.return_value = {}
+
+        result = self.service.benchmark_tracking(self.today, self.today, False)
+        csi2000 = next(
+            row for row in result["index_rankings"]["5"] if row["name"] == "中证2000"
+        )
+        self.assertIsNotNone(csi2000["percent"])
+        self.providers.eastmoney_index_closes.assert_called_once()
+        self.service.benchmark_tracking(self.today, self.today, False)
+        self.assertEqual(1, self.providers.eastmoney_index_closes.call_count)
+
+    def test_index_quotes_parse_dated_tencent_closes(self):
+        quote_day = date(2026, 12, 8)
+        transport = Mock(spec=Requests)
+        payloads = []
+        for position, symbol in enumerate(TENCENT_INDEX_SYMBOLS.values(), start=1):
+            fields = [""] * 33
+            fields[1] = symbol
+            fields[3] = str(2800 + position)
+            fields[30] = "20261208161427"
+            payloads.append(f'v_{symbol}="{"~".join(fields)}";')
+        response = transport.get.return_value
+        response.content = "\n".join(payloads).encode("gb18030")
+        response.json.return_value = {
+            "data": {
+                "intraDayHeader": {
+                    "tradeDate": "2026-12-08",
+                    "tradeTime": "16:29:57",
+                    "current": 2582.83,
+                }
+            }
+        }
+        self.assertEqual(
+            {
+                **{
+                    code: float(2800 + position)
+                    for position, code in enumerate(TENCENT_INDEX_SYMBOLS, start=1)
+                },
+                "932000": 2582.83,
+            },
+            Providers(transport).index_quotes(quote_day),
+        )
+
+    def test_morning_market_quotes_parse_us_indices_and_foreign_futures(self):
+        transport = Mock(spec=Requests)
+        index_payloads = []
+        for position, symbol in enumerate(("usDJI", "usINX", "usIXIC"), start=1):
+            fields = [""] * 33
+            fields[3] = str(100 + position)
+            fields[4] = "100"
+            fields[30] = "2026-12-07 16:00:00"
+            index_payloads.append(f'v_{symbol}="{"~".join(fields)}";')
+        index_response = Mock()
+        index_response.content = "\n".join(index_payloads).encode("gb18030")
+        foreign_lines = []
+        for code, name in (
+            ("GC", "纽约黄金"),
+            ("SI", "纽约白银"),
+            ("HG", "美铜"),
+            ("CHA50CFD", "富时中国A50期货"),
+            ("CL", "纽约原油"),
+            ("OIL", "布伦特原油"),
+        ):
+            foreign_lines.append(
+                f'var hq_str_hf_{code}="100,,99,101,102,98,18:00:00,'
+                f'98,99,0,1,2,2026-12-08,{name},0";'
+            )
+        foreign_response = Mock()
+        foreign_response.content = "\n".join(foreign_lines).encode("gb18030")
+        transport.get.side_effect = [index_response, foreign_response]
+
+        quotes = Providers(transport).morning_market_quotes()
+
+        self.assertEqual(3, len(quotes["us_indices"]))
+        self.assertEqual(6, len(quotes["foreign"]))
+        self.assertAlmostEqual(2.040816, quotes["foreign"][0]["change_pct"], places=5)
+
+    def test_bitcoin_quote_falls_back_to_binance(self):
+        transport = Mock(spec=Requests)
+        fallback = Mock()
+        fallback.json.return_value = {
+            "lastPrice": "47589.97",
+            "priceChangePercent": "-0.745",
+            "closeTime": "1796725054007",
+        }
+        transport.get.side_effect = [DataUnavailable("coingecko unavailable"), fallback]
+
+        quote = Providers(transport).bitcoin_quote()
+
+        self.assertEqual(47589.97, quote["price"])
+        self.assertEqual(-0.745, quote["change_pct"])
+        self.assertEqual("USDT", quote["unit"])
+
+    def test_morning_tracks_eleven_etfs_and_share_change(self):
+        self.providers.morning_market_quotes.return_value = {
+            "us_indices": [
+                {
+                    "name": "道琼斯工业指数",
+                    "price": 100,
+                    "change_pct": 1.0,
+                    "unit": "点",
+                    "quote_time": "2026-12-07 16:00:00",
+                }
+            ],
+            "foreign": [],
+        }
+        self.providers.bitcoin_quote.return_value = {
+            "name": "比特币",
+            "price": 47589.97,
+            "change_pct": -0.75,
+            "unit": "USD",
+            "quote_time": "2026-12-08T06:00:00+08:00",
+        }
+        self.providers.sse_etf_shares.side_effect = lambda day, codes: {
+            code: (20_000_000_000 if day == date(2026, 12, 3) else 18_000_000_000)
+            for code in codes
+        }
+        self.providers.szse_etf_shares.return_value = {
+            "2026-12-02": {
+                "159919": 10_000_000_000,
+                "159915": 50_000_000_000,
+            },
+            "2026-12-03": {
+                "159919": 11_000_000_000,
+                "159915": 52_000_000_000,
+            },
+        }
+
+        report = self.service.morning(self.now.replace(hour=6))
+
+        self.assertEqual(11, len(report["etfs"]))
+        first = report["etfs"][0]
+        self.assertEqual("510300", first["code"])
+        self.assertEqual(20_000_000_000, first["shares"])
+        self.assertEqual(2_000_000_000, first["change"])
+        report["huijin_waterline"]["contribution_pct"] = 30
+        json_path, markdown_path, html_path = morning_report(self.root, report)
+        markdown = markdown_path.read_text()
+        self.assertTrue(markdown.startswith("**股市有风险"))
+        self.assertIn("# 2026-12-04 A股早报", markdown)
+        self.assertIn(
+            "| 510300 | 沪深300ETF华泰柏瑞 | 2026-12-03 | 200.00 | +20.00 |",
+            markdown,
+        )
+        html = html_path.read_text()
+        self.assertIn("<title>中央汇金宽基ETF份额跟踪（2026-12-04）</title>", html)
+        self.assertIn(">中央汇金宽基ETF份额跟踪（2026-12-04）</h1>", html)
+        self.assertNotIn("A股早报", html)
+        self.assertIn("<p>截至上一交易日，", html)
+        self.assertNotIn("全球市场", html)
+        self.assertNotIn("道琼斯工业指数", html)
+        self.assertIn("<strong>股市有风险", html)
+        self.assertNotIn("汇金具名持仓（亿份）", html)
+        self.assertIn("510300", html)
+        self.assertNotIn("汇金持仓估算（亿份）", html)
+        self.assertNotIn("+20.00", html)
+        self.assertIn("以年报披露的 2025 年末汇金持有量为起点", html)
+        self.assertNotIn("每天把 ETF 总份额", html)
+        self.assertNotIn("每天把 ETF 总份额", markdown)
+        self.assertNotIn("contribution_pct", json.loads(json_path.read_text())["huijin_waterline"])
+        self.assertIn("宽基 ETF 申赎与汇金仓位水位预测汇总", html)
+        overview = html.split("宽基 ETF 申赎与汇金仓位水位预测汇总", 1)[1].split("</table>", 1)[0]
+        self.assertIn(">较上日</th>", overview)
+        self.assertNotIn("较上日<br>（亿份）", overview)
+        self.assertIn("2025年末披露<br>持有比例", overview)
+        self.assertNotIn("2026-12-03", overview)
+
+    def test_huijin_progress_uses_recorded_2025_daily_peak(self):
+        current = []
+        for code, details in MORNING_ETFS.items():
+            current.append(
+                {
+                    "code": code,
+                    "name": details["name"],
+                    "shares": round(REFERENCE_SHARES_2025[code]["shares"] * 0.8),
+                    "date": "2026-12-07",
+                    "change": 2_000_000_000,
+                }
+            )
+        self.service.morning_etf_shares = Mock(return_value=current)
+
+        report = self.service.huijin(self.now.replace(hour=6))
+
+        self.assertEqual(2025, report["baseline_year"])
+        self.assertAlmostEqual(80.0, report["summary"]["position_pct"])
+        self.assertAlmostEqual(20.0, report["summary"]["gap_pct"])
+        self.assertEqual(0, report["summary"]["above_peak"])
+        self.assertGreater(report["summary"]["gap_shares"], 0)
+
+    def test_huijin_checkpoint_resumes_across_a_gap_and_an_invalid_estimate(self):
+        anchor = "2025-12-31"
+        first, second = "2026-01-05", "2026-01-06"
+        baselines = {
+            "510300": {"date": anchor, "total": 150, "named": 100, "holders": (100, None, None)},
+            "510310": {"date": anchor, "total": 150, "named": 100, "holders": (100, None, None)},
+        }
+        self.providers.calendar.return_value = [anchor, first, second, "2026-01-07"]
+        self.providers.sse_etf_shares.side_effect = lambda day, codes: {
+            code: (10 if day.isoformat() == first else 120)
+            for code in codes if code == "510300" or day.isoformat() != first
+        }
+
+        with patch("market_close_agent.service.holding_baselines", return_value=baselines):
+            before = self.service.huijin_waterline(date(2026, 1, 6), [])
+            bad, missing = before["rows"]
+            self.assertAlmostEqual(10 * 100 / 150, bad["estimated_shares"])
+            self.assertAlmostEqual(10 * 100 / 150, bad["waterline_pct"])
+            self.assertIsNone(bad["status"])
+            self.assertEqual("待补 2026-01-05 份额", missing["status"])
+            self.assertEqual("72", self.service.huijin_state["510300"]["estimate"])
+            rendered = huijin_estimate_html(before)
+            self.assertNotIn("估算超界", rendered)
+            self.assertNotIn("完整合计暂为空", rendered)
+            self.assertIn("跟踪汇金持仓", rendered)
+            self.assertNotIn(">72.00%</td>", rendered)
+            self.assertIn("净赎回", rendered)
+            self.assertIn("亿份</td>", rendered)
+            self.assertIn("66.67%", rendered)
+            self.assertIn("6.67%", rendered)
+            checkpoint = self.root / "huijin-holdings-state.json"
+            checkpoint.write_text(json.dumps({
+                "version": HUIJIN_STATE_VERSION, "etfs": self.service.huijin_state
+            }))
+            resumed = MarketService(
+                Store(self.root / "next.sqlite3"), self.providers, ("tencent",), ("sina",),
+                load_huijin_state(checkpoint),
+            )
+            self.providers.sse_etf_shares.reset_mock()
+            after = resumed.huijin_waterline(date(2026, 1, 7), [])
+            good, still_missing = after["rows"]
+            self.assertEqual(second, good["estimate_date"])
+            self.assertEqual(94, good["estimated_shares"])
+            self.assertEqual(94, good["waterline_pct"])
+            self.assertIsNone(still_missing["estimate_date"])
+            self.assertEqual(
+                [((date(2026, 1, 5), {"510310"}), {}), ((date(2026, 1, 6), {"510300"}), {})],
+                [(call.args, call.kwargs) for call in self.providers.sse_etf_shares.call_args_list],
+            )
+            self.providers.sse_etf_shares.side_effect = lambda day, codes: {
+                code: 10 if day.isoformat() == first else 120 for code in codes
+            }
+            after = resumed.huijin_waterline(date(2026, 1, 7), [])
+            self.assertEqual([94, 94], [row["estimated_shares"] for row in after["rows"]])
+            self.assertIn("持仓估算更新至 2026 年 1 月 6 日", huijin_estimate_html(after))
+            self.providers.sse_etf_shares.reset_mock()
+            self.assertEqual(after, resumed.huijin_waterline(date(2026, 1, 7), []))
+            self.providers.sse_etf_shares.assert_not_called()
+
+    def test_huijin_uses_exact_share_changes_and_adjusts_a_verified_conversion(self):
+        baseline = holding_baselines("2026-12-09")["510300"]
+        anchor = holding_checkpoint("510300", baseline, None, "2026-12-08")
+        # One synthetic increment covers the known endpoint arithmetic for 510300.
+        end, status = advance_holding(
+            anchor, ["2026-12-08"], {"2026-12-08": 59_453_587_700}, {},
+        )
+        self.assertIsNone(status)
+        self.assertEqual(Fraction("47074673842"), Fraction(end["estimate"]))
+        base = holding_checkpoint(
+            "510300", {"date": "2025-12-31", "total": 150, "named": 100},
+            None, "2026-01-05",
+        )
+        with_split, status = advance_holding(
+            base, ["2026-01-05"], {"2026-01-05": 301}, {"2026-01-05": Fraction(2)},
+        )
+        self.assertIsNone(status)
+        self.assertEqual(Fraction("200.2"), Fraction(with_split["estimate"]))
+        self.assertEqual("200", with_split["baseline_shares_adjusted"])
+        blocked, status = advance_holding(
+            base, ["2026-01-05"], {"2026-01-05": 301}, {"2026-01-05": None},
+        )
+        self.assertEqual(base, blocked)
+        self.assertEqual("2026-01-05 份额折算待核对", status)
+
+    def test_huijin_trends_uses_complete_samples_and_same_date_index_closes(self):
+        first, second, third = "2023-01-06", "2026-01-05", "2026-01-06"
+        too_old = "2023-01-05"
+        for code in MORNING_ETFS:
+            self.service.huijin_state[code] = {
+                "history": {too_old: [90, 55], first: [100, 60], second: [110, 63], third: [120, 66]}
+            }
+        del self.service.huijin_state["510300"]["history"][second]
+        self.providers.index_closes.return_value = {
+            first: 3900.0, second: 3950.0, third: 4000.0,
+        }
+        points = self.service.huijin_trends(third)
+        self.assertEqual(
+            [
+                {"date": first, "fund_shares": 1100, "estimated_shares": 660, "sse_close": 3900.0},
+                {"date": third, "fund_shares": 1320, "estimated_shares": 726, "sse_close": 4000.0},
+            ],
+            points,
+        )
+        self.providers.index_closes.assert_called_once_with(
+            "000001", date(2023, 1, 6), date(2026, 1, 6)
+        )
+        html = huijin_trends_html([{**points[0], "date": too_old}, *points])
+        self.assertIn("汇金估算持仓合计走势", html)
+        self.assertIn("样本 ETF 总份额与上证指数走势", html)
+        self.assertEqual(2, html.count("data:image/png;base64,"))
+        self.assertIn("2023-01-06 至 2026-01-06", html)
+        self.assertNotIn(too_old, html)
+        self.assertEqual("2025-02-28", huijin_trend_start("2028-02-29"))
+
+    def test_huijin_attribution_threshold_uses_absolute_change_and_strict_boundary(self):
+        checkpoint = holding_checkpoint(
+            "510300", {"date": "2025-12-31", "total": 2_000_000_000, "named": 1_000_000_000},
+            None, "2026-01-05",
+        )
+        for total, expected in (
+            (2_500_000_000, "1100000000"),
+            (2_500_000_010, "1450000009"),
+            (1_499_999_990, "549999991"),
+        ):
+            with self.subTest(total=total):
+                next_state, status = advance_holding(
+                    checkpoint, ["2026-01-05"], {"2026-01-05": total}, {},
+                )
+                self.assertIsNone(status)
+                self.assertEqual(expected, next_state["estimate"])
+
+    def test_huijin_report_generates_inline_style_html(self):
+        etfs = [
+            {
+                "code": "510300",
+                "name": "沪深300ETF华泰柏瑞",
+                "shares": 80_000_000_000,
+                "date": "2026-12-07",
+                "change": 2_000_000_000,
+            },
+            {
+                "code": "159915",
+                "name": "易方达创业板ETF",
+                "shares": 120_000_000_000,
+                "date": "2026-12-07",
+                "change": -1_000_000_000,
+            },
+        ]
+        rows = position_rows(
+            etfs,
+            {"510300": 100_000_000_000, "159915": 100_000_000_000},
+        )
+        report = {
+            "schema_version": 1,
+            "report_date": "2026-12-08",
+            "generated_at": "2026-12-08T06:00:00+08:00",
+            "baseline_year": 2025,
+            "methodology": "以2025年全年日度份额峰值作为去年参考高点。",
+            "summary": position_summary(rows),
+            "etfs": rows,
+        }
+
+        json_path, html_path = huijin_report(self.root, report)
+
+        html = html_path.read_text()
+        self.assertEqual(report, json.loads(json_path.read_text()))
+        self.assertIn("股市有风险，投资需谨慎", html)
+        self.assertIn("中央汇金宽基ETF份额跟踪", html)
+        self.assertIn("回到参考高点进度", html)
+        self.assertIn("当前跟踪的宽基ETF基金总份额为", html)
+        self.assertIn("+20.00亿份", html)
+        self.assertIn("80.00%", html)
+        self.assertIn("不能直接证明增减持来自中央汇金", html)
+        self.assertNotIn("<style", html)
+
+    def test_index_2000_closes_use_official_csi_history(self):
+        transport = Mock(spec=Requests)
+        transport.call.side_effect = lambda source, operation: {}
+        self.assertEqual(
+            {},
+            Providers(transport).index_closes(
+                "932000", date(2026, 12, 2), date(2026, 12, 8)
+            ),
+        )
+        self.assertEqual("csindex", transport.call.call_args.args[0])
+        transport.get.assert_not_called()
+
+    def test_index_2000_eastmoney_fallback_uses_one_daily_history_request(self):
+        transport = Mock(spec=Requests)
+        response = transport.get.return_value
+        response.json.return_value = {
+            "data": {
+                "klines": [
+                    "2026-12-04,2650.00,2533.96,2660.00,2510.00,1,1,1",
+                    "2026-12-08,2600.00,2582.83,2620.00,2570.00,1,1,1",
+                ]
+            }
+        }
+        self.assertEqual(
+            {
+                "2026-12-04": 2533.96,
+                "2026-12-08": 2582.83,
+            },
+            Providers(transport).eastmoney_index_closes(
+                "932000", date(2026, 12, 2), date(2026, 12, 8)
+            ),
+        )
+        self.assertEqual("eastmoney_index", transport.get.call_args.args[0])
+        transport.call.assert_not_called()
+
+    def test_etf_low_comparison_uses_then_known_closes_and_skips_missing_shares(self):
+        sessions = [
+            (self.today - timedelta(days=lag)).isoformat() for lag in range(78, -1, -1)
+        ]
+        closes = dict.fromkeys(sessions, 100.0)
+        closes[sessions[-1]] = 90.0
+        distances = distances_from_low(sessions, closes)
+        self.assertEqual(0.0, distances[sessions[-2]])
+        self.assertEqual(0.0, distances[sessions[-1]])
+        shares = {day: 100 + index for index, day in enumerate(sessions[-21:])}
+        del shares[sessions[-6]]
+        result = share_statistics(sessions[-21:], shares, distances)
+        self.assertIsNone(result["changes"]["5"])
+        self.assertEqual({"added": 18, "total": 18}, result["share_additions_near_low"])
+
+    def test_cffex_aggregates_client_and_other_members_across_active_contracts(self):
+        content = (
+            "交易日,合约,排名,成交量排名,,,持买单量排名,,,持卖单量排名,,\n"
+            ",,,会员简称,成交量,比上一交易日增减,会员简称,持买单量,比上一交易日增减,会员简称,持卖单量,比上一交易日增减\n"
+            "20261204,IF2612,1,机构甲,50,0,中信期货(代客),10,3,机构甲,20,-2\n"
+            "20261204,IF2703,1,机构甲,70,0,机构甲,22,4,中信期货(代客),12,-1\n"
+            "20261204,IF2703,2,机构甲,50,0,中信期货(自营),11,1,机构甲,18,2\n"
+            "20261204,IF2611,1,机构甲,90,0,中信期货(代客),100,20,机构甲,200,15\n"
+        ).encode("gbk")
+        rows = aggregate_positions(parse_position_rank(content, self.today, "IF"))
+        self.assertEqual(
+            {
+                "scope": "中信期货代客合计",
+                "long": 10,
+                "short": 12,
+                "net": -2,
+                "long_change": 3,
+                "short_change": -1,
+                "net_change": 4,
+            },
+            rows[0],
+        )
+        self.assertEqual(
+            {
+                "scope": "其他机构合计",
+                "long": 22,
+                "short": 38,
+                "net": -16,
+                "long_change": 4,
+                "short_change": 0,
+                "net_change": 4,
+            },
+            rows[1],
+        )
+        with self.assertRaisesRegex(DataUnavailable, "unexpected position rank date"):
+            parse_position_rank(content, date(2026, 12, 3), "IF")
+
+    def test_microcaps_rank_by_total_market_cap(self):
+        rows = [
+            quote(
+                f"sh{index:06d}",
+                "示例",
+                10,
+                index,
+                10,
+                10000,
+                market_cap_cny=index * 1e8,
+            )
+            for index in range(401, 0, -1)
+        ]
+        self.assertEqual(
+            {
+                "stocks": 400,
+                "market_cap_coverage": 401,
+                "median_market_cap_cny": 200.5e8,
+                "median_return_pct": 200.5,
+            },
+            self.service.microcaps(self.today, self.now, rows, False),
+        )
+
+    def test_treasury_yields_use_available_closes_at_a_share_cutoff(self):
+        transport = Mock(spec=Requests)
+        transport.get.return_value.json.return_value = {
+            "result": {
+                "data": [
+                    {
+                        "SOLAR_DATE": "2026-12-02 00:00:00",
+                        "EMM00166466": 1.55,
+                        "EMG00001310": 5.07,
+                    },
+                    {
+                        "SOLAR_DATE": "2026-12-04 00:00:00",
+                        "EMM00166466": 1.558,
+                        "EMG00001310": 5.01,
+                    },
+                    {
+                        "SOLAR_DATE": "2026-12-03 00:00:00",
+                        "EMM00166466": 1.5578,
+                        "EMG00001310": None,
+                    },
+                ]
+            }
+        }
+        self.assertEqual(
+            {
+                "cn": {"date": "2026-12-04", "percent": 1.558},
+                "us": {"date": "2026-12-02", "percent": 5.07},
+            },
+            Providers(transport).treasury_yields(self.today),
+        )
+        self.assertEqual("eastmoney_treasury", transport.get.call_args.args[0])
+
+    def test_previous_session_uses_calendar_and_local_snapshot(self):
+        monday = date(2026, 12, 7)
+        self.providers.calendar.return_value.append(monday.isoformat())
+        self.store.put(
+            "snapshot",
+            self.today.isoformat(),
+            {
+                "trade_date": self.today.isoformat(),
+                "source": "tencent",
+                "quotes": [quote("sh600000", "浦发银行", 10, 2, 100, 100_000)],
+            },
+        )
+        self.assertEqual(
+            {
+                "trade_date": "2026-12-04",
+                "source": "tencent",
+                "volume_shares": 10_000,
+                "turnover_cny": 100_000.0,
+            },
+            self.service.previous_session(monday, monday),
+        )
+        self.providers.market_totals.assert_not_called()
+
+    def test_stock_volume_prefers_fresh_fallback_and_leaves_gaps(self):
+        self.providers.history.side_effect = [
+            [{"trade_date": "2026-12-02", "volume_shares": 10}],
+            [
+                {"trade_date": "2026-12-02", "volume_shares": 11},
+                {"trade_date": "2026-12-04", "volume_shares": 13},
+            ],
+        ]
+        graph = build_graph(self.service)
+        request = {"task": "volume", "symbol": "sh600000", "days": 3, "now": self.now}
+        result = graph.invoke(request)["result"]
+        points = result["points"]
+        self.assertEqual([11, None, 13], [point["volume_shares"] for point in points])
+        self.assertEqual(
+            ["tencent", None, "tencent"], [point["source"] for point in points]
+        )
+        csv_path, chart = volume_chart(self.root, result["symbol"], points)
+        self.assertIn("2026-12-03,,", csv_path.read_text())
+        self.assertEqual(b"\x89PNG\r\n\x1a\n", chart.read_bytes()[:8])
+
+        self.assertEqual(points, graph.invoke(request)["result"]["points"])
+        self.assertEqual(2, self.providers.history.call_count)
+
+    def test_close_limits_include_all_boards_and_require_verified_quotes(self):
+        transport = Mock(spec=Requests)
+        rows = [
+            ("sh600000", "*ST示例", "11.00", "11.00", "9.00"),
+            ("sh688001", "科创股", "12.00", "12.00", "8.00"),
+            ("bj920001", "北交所个股", "7.00", "13.00", "7.00"),
+            ("sz300001", "新股", "30.00", "-1", "-1"),
+        ]
+        lines = []
+        for symbol, name, close, upper, lower in rows:
+            fields = [""] * 49
+            fields[1], fields[3], fields[30] = name, close, "20261204161500"
+            fields[47], fields[48] = upper, lower
+            lines.append(f'v_{symbol}="{"~".join(fields)}";')
+        traded = [
+            quote(symbol, name, close, 1, 1, 1) for symbol, name, close, _, _ in rows
+        ]
+        providers = Providers(transport)
+        response = transport.get.return_value
+        response.content = "\n".join(lines).encode("gb18030")
+        self.assertEqual(
+            {"up": 2, "down": 1}, providers.closing_limits(self.today, traded)
+        )
+        with self.assertRaisesRegex(DataUnavailable, "did not match"):
+            providers.closing_limits(date(2026, 12, 3), traded)
+        response.content = "\n".join(lines[:-1]).encode("gb18030")
+        with self.assertRaisesRegex(DataUnavailable, "sz300001"):
+            providers.closing_limits(self.today, traded)
+
+    def test_market_totals_select_exact_dated_row(self):
+        transport = Mock(spec=Requests)
+        response = transport.get.return_value
+        response.text = (
+            'quotebridge_v4_line_bk_883957_01_last({"data":'
+            '"20261203,1,2,3,4,105000000000,1640000000000.000,,,,0;'
+            '20261204,1,2,3,4,126000000000,2040000000000.000,,,,0"})'
+        )
+        self.assertEqual(
+            {"volume_shares": 105_000_000_000, "turnover_cny": 1_640_000_000_000},
+            Providers(transport).market_totals(date(2026, 12, 3)),
+        )
+
+    def test_rate_limit_cooldown_survives_transport_restart(self):
+        transport = Requests(self.store, interval=1)
+        self.addCleanup(transport.close)
+        response = requests.Response()
+        response.status_code = 429
+        response.headers["Retry-After"] = "360"
+        transport.session.get = Mock(return_value=response)
+        with self.assertRaises(DataUnavailable):
+            transport.get("tencent", "https://example.test")
+
+        reopened = Requests(self.store, interval=1)
+        self.addCleanup(reopened.close)
+        reopened.session.get = Mock()
+        with self.assertRaisesRegex(DataUnavailable, "cooling down"):
+            reopened.get("tencent", "https://example.test")
+        reopened.session.get.assert_not_called()
+
+    def test_eastmoney_rate_limit_parses_numeric_and_http_date_retry_after(self):
+        self.assertEqual(32, retry_after_seconds("32", now=0))
+        self.assertEqual(
+            32,
+            retry_after_seconds("Thu, 01 Jan 1970 00:00:32 GMT", now=0),
+        )
+        self.assertIsNone(retry_after_seconds("not-a-delay", now=0))
+
+    def test_eastmoney_limiter_serializes_requests_and_enforces_budget(self):
+        limiter = EastmoneyRateLimiter(self.store, minimum_interval=1.5, jitter=0.5)
+        with (
+            patch("market_close_agent.rate_limit.time.time", return_value=1000),
+            patch("market_close_agent.rate_limit.time.sleep") as sleep,
+            patch("market_close_agent.rate_limit.random.uniform", return_value=0),
+        ):
+            with limiter.slot(0):
+                entered_first = True
+            with limiter.slot(0):
+                entered_second = True
+        self.assertTrue(entered_first and entered_second)
+        self.assertEqual(1.5, sleep.call_args.args[0])
+
+        self.store.put(
+            "rate_limit",
+            "eastmoney",
+            {"last_call": 999, "history": [990] * 40},
+        )
+        with (
+            patch("market_close_agent.rate_limit.time.time", return_value=1000),
+            patch("market_close_agent.rate_limit.time.sleep") as sleep,
+            patch("market_close_agent.rate_limit.random.uniform", return_value=0),
+            limiter.slot(0),
+        ):
+            request_inside_budget = True
+        self.assertTrue(request_inside_budget)
+        self.assertEqual(50, sleep.call_args.args[0])
+
+    def test_eastmoney_session_has_browser_headers_and_reuses_connections(self):
+        transport = Requests(self.store, interval=1)
+        self.addCleanup(transport.close)
+        self.assertIn("Mozilla/5.0", transport.session.headers["User-Agent"])
+        self.assertEqual("keep-alive", transport.session.headers["Connection"])
+        adapter = transport.session.get_adapter("https://push2.eastmoney.com")
+        self.assertEqual(1, adapter._pool_connections)
+        self.assertEqual(1, adapter._pool_maxsize)
+
+    def test_transient_http_errors_retry_with_exponential_backoff(self):
+        transport = Requests(self.store, interval=0)
+        self.addCleanup(transport.close)
+        responses = []
+        for status in (503, 502, 200):
+            response = requests.Response()
+            response.status_code = status
+            response.url = "https://example.test"
+            responses.append(response)
+        transport.session.get = Mock(side_effect=responses)
+        with (
+            patch("market_close_agent.providers.time.sleep") as sleep,
+            patch("market_close_agent.providers.random.uniform", return_value=0),
+        ):
+            response = transport.get("tencent", "https://example.test")
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(3, transport.session.get.call_count)
+        self.assertEqual([1, 2], [call.args[0] for call in sleep.call_args_list])
+
+    def test_intraday_and_historical_cache_misses_skip_market_requests(self):
+        with self.assertRaises(DataUnavailable):
+            self.service.snapshot(self.today, self.now.replace(hour=14), False)
+        with self.assertRaises(DataUnavailable):
+            self.service.snapshot(date(2026, 12, 3), self.now, False)
+        self.providers.market.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
