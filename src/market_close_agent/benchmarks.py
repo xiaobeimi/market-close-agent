@@ -40,6 +40,7 @@ ETF_CODES = {
 }
 RETURN_WINDOWS = (5, 20)
 SHARE_WINDOWS = (1, *RETURN_WINDOWS)
+DAILY_RETURN_WINDOW = 5
 LOW_WINDOW = 60
 RECENT_WINDOW = 20
 NEAR_LOW_PCT = 3.0
@@ -53,6 +54,24 @@ class IndexReturn(TypedDict):
 class ShareObservation(TypedDict):
     added: int
     total: int
+
+
+def recent_daily_returns(
+    sessions: list[str], closes: dict[str, dict[str, float]]
+) -> dict[str, dict[str, float | None]]:
+    returns = {}
+    for i in range(max(0, len(sessions) - DAILY_RETURN_WINDOW), len(sessions)):
+        day = sessions[i]
+        previous = sessions[i - 1] if i else None
+        by_code = {}
+        for code, prices in closes.items():
+            start = prices.get(previous) if previous is not None else None
+            end = prices.get(day)
+            by_code[code] = (
+                (end / start - 1) * 100 if start and end is not None else None
+            )
+        returns[day] = by_code
+    return returns
 
 
 def rank_index_returns(

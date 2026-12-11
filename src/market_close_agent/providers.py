@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from datetime import date, datetime
 from datetime import time as clock_time
+from html import unescape
 from typing import Any, TypeVar
 from zipfile import BadZipFile
 
@@ -15,7 +16,7 @@ import requests
 from akshare.exceptions import AkshareException, RateLimitError
 
 from .benchmarks import EASTMONEY_INDEX_SECIDS, ETF_CODES, TENCENT_INDEX_SYMBOLS
-from .cffex import VARIETIES, aggregate_positions, parse_position_rank
+from .cffex import VARIETIES, RankPosition, aggregate_positions, parse_position_rank
 from .models import (
     SHANGHAI,
     Bar,
@@ -794,14 +795,64 @@ class Providers:
         except (ValueError, TypeError, KeyError, IndexError) as error:
             raise DataUnavailable(f"CFETS USD/CNY parity schema: {error}") from error
 
+    def exchange_a_share_cap(self, day: date) -> float:
+        try:
+            sh = self.transport.get(
+                "sse", "https://query.sse.com.cn/commonQuery.do",
+                {"sqlId": "COMMON_SSE_SJ_GPSJ_CJGK_MRGK_C", "PRODUCT_CODE": "01,03",
+                 "type": "inParams", "SEARCH_DATE": day.isoformat()},
+                {"Referer": "https://www.sse.com.cn/"},
+            ).json()["result"]
+            sz = self.transport.get(
+                "szse", "https://www.szse.cn/api/report/ShowReport/data",
+                {"SHOWTYPE": "JSON", "CATALOGID": "1803_sczm", "TABKEY": "tab1",
+                 "txtQueryDate": day.isoformat()},
+            ).json()[0]
+            sh_values = {
+                row["PRODUCT_CODE"]: numeric(row["TOTAL_VALUE"])
+                for row in sh if row["TRADE_DATE"] == compact(day)
+            }
+            if sz["metadata"]["subname"] != day.isoformat():
+                raise ValueError("unexpected SZSE observation date")
+            sz_values = {
+                unescape(row["lbmc"]).strip(): numeric(row["sjzz"].replace(",", ""))
+                for row in sz["data"] if unescape(row["lbmc"]).strip() in ("主板A股", "创业板A股")
+            }
+            values = [sh_values["01"], sh_values["03"], sz_values["主板A股"], sz_values["创业板A股"]]
+            if any(value is None or value <= 0 for value in values):
+                raise ValueError("incomplete A-share capitalization")
+            return sum(value for value in values if value is not None) * 1e8
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
+            raise DataUnavailable(f"SH/SZ A-share capitalization for {day}: {error}") from error
+
+    def annual_nominal_gdp(self, day: date) -> dict[str, int | float]:
+        def load() -> dict[str, int | float]:
+            frame = ak.macro_china_gdp()
+            values = {}
+            for period, raw in frame[["季度", "国内生产总值-绝对值"]].itertuples(index=False, name=None):
+                match = re.fullmatch(r"(\d{4})年第1-4季度", period)
+                if match and (year := int(match[1])) < day.year:
+                    value = numeric(raw)
+                    if value is not None and value > 0:
+                        values[year] = value
+            if not values:
+                raise DataUnavailable(f"No annual nominal GDP for {day}")
+            year = max(values)
+            return {"year": year, "cny": values[year] * 1e8}
+
+        return self.transport.call("eastmoney", load)
+
     def futures_positions(self, day: date) -> list[dict[str, Any]]:
-        ranks = []
-        for variety in VARIETIES:
-            response = self.transport.get(
-                "cffex", CFFEX_RANK.format(day=day, variety=variety)
-            )
-            ranks.extend(parse_position_rank(response.content, day, variety))
+        ranks = [
+            row for variety in VARIETIES for row in self.futures_ranks(day, variety)
+        ]
         return aggregate_positions(ranks)
+
+    def futures_ranks(self, day: date, variety: str) -> list[RankPosition]:
+        response = self.transport.get(
+            "cffex", CFFEX_RANK.format(day=day, variety=variety)
+        )
+        return parse_position_rank(response.content, day, variety)
 
     def index_dividend_yield(self, code: str, day: date) -> float | None:
         def load() -> float | None:

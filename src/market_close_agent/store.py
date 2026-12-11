@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -39,3 +39,24 @@ class Store:
             """,
                 (kind, key, payload),
             )
+
+    def date_range(self, kind: str, start: str, end: str) -> dict[str, Any]:
+        with closing(self.connect()) as connection:
+            rows = connection.execute(
+                "SELECT key, payload FROM cache WHERE kind = ? AND key BETWEEN ? AND ? ORDER BY key",
+                (kind, start, end),
+            )
+            return {key: json.loads(payload) for key, payload in rows}
+
+    @contextmanager
+    def douyin_layout(self, first: int, count: int):
+        with closing(self.connect()) as connection, connection:
+            row = connection.execute(
+                """
+                INSERT INTO cache (kind, key, payload) VALUES ('douyin_layout', 'last', ?)
+                ON CONFLICT (kind, key) DO UPDATE SET payload = (CAST(payload AS INTEGER) + 1) % ?
+                RETURNING payload
+                """,
+                (first % count, count),
+            ).fetchone()
+            yield int(row[0])

@@ -3,7 +3,9 @@ import logging
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 from fractions import Fraction
+from functools import partial
 from hashlib import sha256
+from pathlib import Path
 from statistics import median
 from typing import Any, TypeVar
 
@@ -15,7 +17,14 @@ from .benchmarks import (
     TRACKED_ETFS,
     distances_from_low,
     rank_index_returns,
+    recent_daily_returns,
     share_statistics,
+)
+from .cffex import (
+    FUTURES_INDEX_CODES,
+    RankPosition,
+    aggregate_positions,
+    position_change_frequencies,
 )
 from .huijin import (
     HUIJIN_SHARE_CONVERSIONS,
@@ -421,7 +430,11 @@ class MarketService:
             sessions = []
         if not sessions or sessions[-1] != day.isoformat():
             LOG.warning("Benchmark tracking skipped because the calendar is incomplete")
-            return {"index_rankings": rank_index_returns([], {}), "etfs": []}
+            return {
+                "index_rankings": rank_index_returns([], {}),
+                "etfs": [],
+                "daily_returns": {},
+            }
         start = date.fromisoformat(sessions[0])
         try:
             live_quotes = self.providers.index_quotes(day)
@@ -492,7 +505,80 @@ class MarketService:
             day,
             len(etfs),
         )
-        return {"index_rankings": rank_index_returns(sessions, closes), "etfs": etfs}
+        return {
+            "index_rankings": rank_index_returns(sessions, closes),
+            "etfs": etfs,
+            "daily_returns": recent_daily_returns(sessions, closes),
+        }
+
+    def futures_comparison(
+        self,
+        day: date,
+        daily_returns: dict[str, dict[str, float | None]],
+        refresh: bool,
+    ) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]]]:
+        key = day.isoformat()
+        total = self.store.get("cffex_positions", key)
+        comparison = []
+        for session in reversed(daily_returns or {key: {}}):
+            trade_day = date.fromisoformat(session)
+            daily_ranks = []
+            for variety, code in FUTURES_INDEX_CODES.items():
+                cached = self.cached_daily_data(
+                    "cffex_ranks",
+                    f"{session}:{variety}",
+                    partial(self.providers.futures_ranks, trade_day, variety),
+                    refresh,
+                )
+                ranks = [RankPosition(*row) for row in cached] if cached else []
+                if ranks:
+                    daily_ranks.append(ranks)
+                comparison.append(
+                    {
+                        "trade_date": session,
+                        "variety": variety,
+                        "index_code": code,
+                        "index_change_pct": daily_returns.get(session, {}).get(code),
+                        "positions": aggregate_positions(ranks) if ranks else None,
+                    }
+                )
+            if session == key and len(daily_ranks) == len(FUTURES_INDEX_CODES):
+                total = aggregate_positions(
+                    [row for ranks in daily_ranks for row in ranks]
+                )
+        return total, comparison
+
+    def buffett_indicator(
+        self, day: date, snapshot: Snapshot | None, refresh: bool = False
+    ) -> dict[str, Any]:
+        key = day.isoformat()
+        quotes = snapshot["quotes"] if snapshot is not None else []
+        beijing = [
+            row.get("market_cap_cny") for row in quotes if row["symbol"].startswith("bj")
+        ]
+        market_cap = None
+        if beijing and all(value is not None and value > 0 for value in beijing):
+            sh_sz = self.cached_daily_data(
+                "exchange_a_share_cap",
+                key,
+                partial(self.providers.exchange_a_share_cap, day),
+                refresh,
+            )
+            if sh_sz is not None:
+                market_cap = sh_sz + sum(value for value in beijing if value is not None)
+        gdp = self.cached_daily_data(
+            "annual_nominal_gdp",
+            key,
+            partial(self.providers.annual_nominal_gdp, day),
+            refresh,
+        )
+        return {
+            "market_cap_date": key if market_cap is not None else None,
+            "market_cap_cny": market_cap,
+            "beijing_source": snapshot["source"] if market_cap is not None and snapshot else None,
+            "gdp": gdp,
+            "percent": market_cap / gdp["cny"] * 100 if market_cap is not None and gdp else None,
+        }
 
     def daily(
         self, day: date, now: datetime, watchlist: list[str], refresh: bool
@@ -522,16 +608,15 @@ class MarketService:
         closing_limits = self.closing_limits(day, now, traded, refresh)
         LOG.info("Loading valuation anchors")
         valuation = self.valuation_anchors(day, now.date(), refresh)
+        valuation["buffett_indicator"] = self.buffett_indicator(day, snapshot, refresh)
+        buffett_trend = self.buffett_trend(day, now.date(), valuation["buffett_indicator"])
         LOG.info("Calculating benchmark index and ETF tracking")
         benchmark_tracking = self.benchmark_tracking(day, now.date(), refresh)
         LOG.info("Calculating stock groups")
         microcaps = self.microcaps(day, now, traded, refresh)
         LOG.info("Loading CFFEX futures positions")
-        futures_positions = self.cached_daily_data(
-            "cffex_positions",
-            day.isoformat(),
-            lambda: self.providers.futures_positions(day),
-            refresh,
+        futures_positions, futures_history = self.futures_comparison(
+            day, benchmark_tracking.pop("daily_returns"), refresh
         )
         LOG.info("Completed daily report data collection for %s", day)
         return {
@@ -554,6 +639,7 @@ class MarketService:
             "previous_session": previous_session,
             "closing_limits": closing_limits,
             "valuation": valuation,
+            "buffett_trend": buffett_trend,
             "benchmark_tracking": benchmark_tracking,
             "stock_groups": {
                 "hundred_yuan": {
@@ -565,6 +651,8 @@ class MarketService:
                 "microcaps": microcaps,
             },
             "futures_positions": futures_positions,
+            "futures_positions_history": futures_history,
+            "futures_position_frequencies": position_change_frequencies(futures_history),
             "watchlist": [
                 by_symbol.get(symbol) or {"symbol": symbol, "missing": True}
                 for symbol in watchlist
@@ -802,6 +890,51 @@ class MarketService:
         LOG.info("Completed Huijin ETF checkpoints for %s", day)
         return {"target_date": target, "rows": results}
 
+    def buffett_trend(self, day: date, today: date, indicator: dict[str, Any]) -> dict[str, Any]:
+        end = day.isoformat()
+        start = huijin_trend_start(end)
+        if indicator["market_cap_date"] == end and indicator["percent"] is not None:
+            self.store.put("buffett_observation", end, indicator)
+        try:
+            sessions = [session for session in self.sessions(day, today) if start <= session]
+        except DataUnavailable as error:
+            LOG.warning("Buffett chart calendar unavailable: %s", error)
+            return {}
+        if len(sessions) < 2:
+            return {}
+
+        cache = self.store.get("huijin_index_closes", "000001") or {}
+        missing = [session for session in sessions if session not in cache]
+        if missing:
+            try:
+                cache.update(self.providers.index_closes(
+                    "000001", date.fromisoformat(missing[0]), date.fromisoformat(missing[-1]),
+                ))
+            except DataUnavailable as error:
+                LOG.warning("Buffett chart SSE Composite history unavailable: %s", error)
+            else:
+                self.store.put("huijin_index_closes", "000001", cache)
+
+        archive = json.loads(Path(__file__).with_name("buffett_history.json").read_text(encoding="utf-8"))
+        month_ends = {session[:7]: session for session in sessions}
+        points = {}
+        for month, observation in archive["market_cap"].items():
+            session = month_ends.get(month)
+            if session is None or month >= end[:7]:
+                continue
+            gdp = archive["gdp_100m"][str(int(month[:4]) - 1)]
+            points[month] = {"date": session, "percent": observation["cny_100m"] / gdp * 100,
+                             "source": observation["source"]}
+        for session, observation in self.store.date_range("buffett_observation", start, end).items():
+            month = session[:7]
+            if month not in points or session >= points[month]["date"]:
+                points[month] = {"date": session, "percent": observation["percent"],
+                                 "source": "market_close_agent"}
+        return {
+            "sse_closes": {session: cache[session] for session in sessions if session in cache},
+            "ratios": [points[month] for month in sorted(points)],
+        }
+
     def huijin_trends(self, target: str | None) -> list[dict[str, Any]]:
         histories = [self.huijin_state.get(code, {}).get("history", {}) for code in MORNING_ETFS]
         if not target or not all(histories):
@@ -871,6 +1004,20 @@ class MarketService:
         rows = position_rows(etfs, peaks, peak_dates)
         summary = position_summary(rows)
         waterline = self.huijin_waterline(day, etfs)
+        indicator = None
+        buffett_trend = {}
+        cutoff = day if now.time() >= CLOSE_READY else day - timedelta(days=1)
+        try:
+            sessions = self.sessions(cutoff, day)
+            if sessions:
+                observation = date.fromisoformat(sessions[-1])
+                snapshot = self.store.get("snapshot", sessions[-1])
+                if snapshot is None and observation == day:
+                    snapshot = self.snapshot(observation, now, False)
+                indicator = self.buffett_indicator(observation, snapshot)
+                buffett_trend = self.buffett_trend(observation, day, indicator)
+        except DataUnavailable as error:
+            LOG.warning("Huijin Buffett indicator unavailable for %s: %s", day, error)
         LOG.info("Completed Huijin ETF report for %s", day)
         return {
             "schema_version": 1,
@@ -885,6 +1032,8 @@ class MarketService:
             "etfs": rows,
             "huijin_waterline": waterline,
             "huijin_trends": self.huijin_trends(waterline["target_date"]),
+            "buffett_indicator": indicator,
+            "buffett_trend": buffett_trend,
         }
 
     def volume(

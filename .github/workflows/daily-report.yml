@@ -33,7 +33,23 @@ jobs:
         run: uv sync --locked --python 3.12
 
       - name: Generate daily report
-        run: uv run --locked market-close daily
+        run: |
+          uv run --locked python - <<'PY'
+          import json
+          from pathlib import Path
+          from market_close_agent.store import Store
+
+          store = Store(Path(".state/market.sqlite3"))
+          # The runner starts with a fresh cache. Restore the chart's rolling monthly observations.
+          for path in sorted(Path("reports").glob("daily-????-??-??.json"), reverse=True):
+              trend = json.loads(path.read_text()).get("buffett_trend", {})
+              if trend.get("ratios"):
+                  for row in trend["ratios"]:
+                      if row["source"] == "market_close_agent":
+                          store.put("buffett_observation", row["date"], {"percent": row["percent"]})
+                  break
+          PY
+          uv run --locked market-close daily
 
       - name: Publish reports and remove reports older than 60 days
         if: always()
@@ -45,6 +61,9 @@ jobs:
           if compgen -G ".state/reports/daily-*.json" > /dev/null; then
             cp .state/reports/daily-*.json reports/
           fi
+          if compgen -G ".state/reports/daily-*.html" > /dev/null; then
+            cp .state/reports/daily-*.html reports/
+          fi
           uv run --locked python - <<'PY'
           from datetime import datetime, timedelta
           from pathlib import Path
@@ -52,7 +71,7 @@ jobs:
 
           cutoff = datetime.now(ZoneInfo("Asia/Shanghai")).date() - timedelta(days=60)
           for path in Path("reports").glob("daily-*"):
-              if path.suffix not in {".md", ".json"}:
+              if path.suffix not in {".md", ".json", ".html"}:
                   continue
               try:
                   report_date = datetime.strptime(

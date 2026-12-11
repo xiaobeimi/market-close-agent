@@ -1,0 +1,155 @@
+{
+  "gdp_source": "https://data.eastmoney.com/cjsj/gdp.html",
+  "gdp_100m": {
+    "2022": 1234029.4,
+    "2023": 1294271.7,
+    "2024": 1348066.2,
+    "2025": 1401879.2
+  },
+  "market_cap": {
+    "2023-12": {
+      "cny_100m": 776330,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2024/1/04e2b317-f35f-4610-9899-fb083faaddcd.pdf"
+    },
+    "2024-01": {
+      "cny_100m": 696479,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2024/2/7c0630a0-96cc-4cf1-b8af-fafc90852fbb.pdf"
+    },
+    "2024-02": {
+      "cny_100m": 761856,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2024/3/7fa51749-776d-4b51-a51c-d7b8a983d4dc.pdf"
+    },
+    "2024-03": {
+      "cny_100m": 771177,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2024/4/4787bcbd-dd16-4668-b7c8-b84357e50914.pdf"
+    },
+    "2024-04": {
+      "cny_100m": 782261,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2024/5/0d7d742f-38ee-4976-9445-13c3b961140d.pdf"
+    },
+    "2024-05": {
+      "cny_100m": 773537,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2024/6/3a63b348-fe3d-4f69-8566-2b8717eb08ac.pdf"
+    },
+    "2024-06": {
+      "cny_100m": 734940,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2024/7/5ff90957-c1d1-494a-af15-4ca25f32f7d8.pdf"
+    },
+    "2024-07": {
+      "cny_100m": 728818,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2024/8/fb69e340-d18b-47b9-a5a5-878e155fcf2e.pdf"
+    },
+    "2024-08": {
+      "cny_100m": 702390,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2024/9/d734bab0-84e9-49b4-9ddd-6d4d237daf49.pdf"
+    },
+    "2024-09": {
+      "cny_100m": 845302,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2024/10/a290092c-8ced-4545-8021-e936191a72f8.pdf"
+    },
+    "2024-10": {
+      "cny_100m": 850079,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2024/11/0e6659bf-3b18-4d48-9148-937309e6f63c.pdf"
+    },
+    "2024-11": {
+      "cny_100m": 863623,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2024/12/d635d236-7bec-4e9d-b4a6-58a4f3be2643.pdf"
+    },
+    "2024-12": {
+      "cny_100m": 858619,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2025/1/df5f4d0d-6406-4012-a11d-b9bac4398ff9.pdf"
+    },
+    "2025-01": {
+      "cny_100m": 837829,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2025/2/56f7a096-7d17-48cc-81b1-b809a2fcaf8b.pdf"
+    },
+    "2025-02": {
+      "cny_100m": 869958,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2025/3/41ef116a-99b3-4e60-8b81-ee160df8c4d0.pdf"
+    },
+    "2025-03": {
+      "cny_100m": 872675,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2025/4/9b1dbae4-eedd-4f8e-91e0-691f8c528817.pdf"
+    },
+    "2025-04": {
+      "cny_100m": 847171,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2025/5/9bc58bd8-0dab-451d-9c1a-18e498ff4c20.pdf"
+    },
+    "2025-05": {
+      "cny_100m": 867924,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2025/6/65a3a392-bb54-458d-b2fe-2387f2a9085c.pdf"
+    },
+    "2025-06": {
+      "cny_100m": 906552,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2025/7/bd131695-b7de-4bfe-b117-ffd1868c066c.pdf"
+    },
+    "2025-07": {
+      "cny_100m": 947597,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2025/8/5b9a8985-e1f3-46e0-820f-b24127ae65ce.pdf"
+    },
+    "2025-08": {
+      "cny_100m": 1040476,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2025/9/e0dd1dfd-f361-45e9-af37-8fbe1b296eec.pdf"
+    },
+    "2025-09": {
+      "cny_100m": 1058844,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2025/10/68179ed0-997b-47b1-90df-a0e2cf766353.pdf"
+    },
+    "2025-10": {
+      "cny_100m": 1072031,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2025/11/3d285e65-11af-4d2e-98cb-be2a217a8105.pdf"
+    },
+    "2025-11": {
+      "cny_100m": 1053043,
+      "source": "https://zqscdb.szse.cn/fileZQSCDB/journal/article/zqscdb/2025/12/5fa8fc6a-49d3-4f15-b7c0-0f5d4f9ab41e.pdf"
+    },
+    "2025-12": {
+      "cny_100m": 1087535.05,
+      "source": "https://stock.stockstar.com/JC2025123100040357.shtml"
+    },
+    "2026-01": {
+      "cny_100m": 1144800,
+      "source": "https://igsm.tsinghua.edu.cn/yjxm/szglyj/szglyjbg/c7c0ee2d0ee340848adbbd62934a06e8.htm"
+    },
+    "2026-02": {
+      "cny_100m": 1168700,
+      "source": "https://igsm.tsinghua.edu.cn/yjxm/szglyj/szglyjbg/14815aca1c6448f7b59e267f0bd210fb.htm"
+    },
+    "2026-03": {
+      "cny_100m": 1086100,
+      "source": "https://igsm.tsinghua.edu.cn/yjxm/szglyj/szglyjbg/48de283cd6a64256893363b2338c5f63.htm"
+    },
+    "2026-04": {
+      "cny_100m": 1172200,
+      "source": "https://igsm.tsinghua.edu.cn/yjxm/szglyj/szglyjbg/0dc17cda422a48ddb4cba4ee6a9bef87.htm"
+    },
+    "2026-05": {
+      "cny_100m": 1174500,
+      "source": "https://igsm.tsinghua.edu.cn/yjxm/szglyj/szglyjbg/061bab2cf0c64b86a762da263a58cf2d.htm"
+    },
+    "2026-06": {
+      "cny_100m": 1190900,
+      "source": "https://igsm.tsinghua.edu.cn/yjxm/szglyj/zgssgsszfxydbg/91593f4944764dfb8983b7c6bc5082c5.htm"
+    },
+    "2026-07": {
+      "cny_100m": 1105700,
+      "source": "https://igsm.tsinghua.edu.cn/yjxm/szglyj/zgssgsszfxydbg/ce4f28e9f7424cd4aa7980f920f23603.htm"
+    },
+    "2026-08": {
+      "cny_100m": 1166000,
+      "source": "https://igsm.tsinghua.edu.cn/yjxm/szglyj/szglyjbg/78800c71444d47ceae024abd5010b332.htm"
+    },
+    "2026-09": {
+      "cny_100m": 1115000,
+      "source": "https://igsm.tsinghua.edu.cn/yjxm/szglyj/szglyjbg/68bf0721d2f1457fbeb52806f34539ec.htm"
+    },
+    "2026-10": {
+      "cny_100m": 1000600,
+      "source": "https://igsm.tsinghua.edu.cn/yjxm/szglyj/szglyjbg/68bf0721d2f1457fbeb52806f34539ec.htm"
+    },
+    "2026-11": {
+      "cny_100m": 1022463.98,
+      "source": "https://stock.finance.sina.com.cn/stock/go.php/vReport_Show/kind/search/rptid/849441918670/index.phtml"
+    }
+  }
+}

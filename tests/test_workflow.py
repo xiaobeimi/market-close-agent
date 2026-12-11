@@ -14,7 +14,12 @@ from market_close_agent.benchmarks import (
     distances_from_low,
     share_statistics,
 )
-from market_close_agent.cffex import aggregate_positions, parse_position_rank
+from market_close_agent.cffex import (
+    RankPosition,
+    aggregate_positions,
+    parse_position_rank,
+    position_change_frequencies,
+)
 from market_close_agent.graph import build_graph
 from market_close_agent.huijin import (
     HUIJIN_STATE_VERSION,
@@ -67,6 +72,21 @@ class WorkflowTest(unittest.TestCase):
         self.providers.eastmoney_index_closes.return_value = {}
         self.providers.sse_etf_shares.return_value = {}
         self.providers.szse_etf_shares.return_value = {}
+        self.providers.annual_nominal_gdp.return_value = {"year": 2025, "cny": 100e12}
+
+    def test_buffett_indicator_uses_exchange_a_shares_and_beijing_caps(self):
+        self.providers.exchange_a_share_cap.return_value = 90e12
+        snapshot = {
+            "trade_date": self.today.isoformat(),
+            "source": "tencent",
+            "quotes": [
+                quote("sh600000", "沪市", 10, 0, 1, 1, market_cap_cny=30e12),
+                quote("bj920001", "北交所", 10, 0, 1, 1, market_cap_cny=2e12),
+            ],
+        }
+        self.assertEqual(92, self.service.buffett_indicator(self.today, snapshot)["percent"])
+        snapshot["quotes"][1]["market_cap_cny"] = None
+        self.assertIsNone(self.service.buffett_indicator(self.today, snapshot)["percent"])
 
     def test_daily_fallback_report_and_closing_limit_cache(self):
         self.providers.market.side_effect = [
@@ -103,16 +123,8 @@ class WorkflowTest(unittest.TestCase):
             "us": {"date": "2026-12-03", "percent": 5.08},
         }
         self.providers.usd_cny_parity.return_value = 6.7050
-        self.providers.futures_positions.return_value = [
-            {
-                "scope": "中信期货代客合计",
-                "long": 40,
-                "short": 60,
-                "net": -20,
-                "long_change": 4,
-                "short_change": 2,
-                "net_change": 2,
-            },
+        self.providers.futures_ranks.return_value = [
+            RankPosition("中信期货(代客)", 10, 1, "中信期货(代客)", 15, 0),
         ]
         graph = build_graph(
             self.service, interpret=lambda result: str(result["metrics"]["traded"])
@@ -139,8 +151,13 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(0.5, result["metrics"]["median_return_pct"])
         self.assertEqual("2026-12-03", result["previous_session"]["trade_date"])
         self.assertIsNone(result["closing_limits"])
-        json_path, markdown_path = daily_report(self.root, result)
+        json_path, markdown_path, html_path = daily_report(self.root, result)
         self.assertEqual(result, json.loads(json_path.read_text()))
+        html = html_path.read_text()
+        self.assertIn('id="copy"', html)
+        self.assertIn("复制正文", html)
+        self.assertIn('<table style="', html)
+        self.assertIn("浦发银行", html)
         markdown = markdown_path.read_text()
         sections = markdown.strip().split("\n\n")
         risk_notice, title, overview, valuation_title = sections[:4]
@@ -173,6 +190,8 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertIn("| 美国10年期国债收益率 | 5.08% | 2026-12-03 |", valuation)
         self.assertIn("| 美元兑人民币中间价 | 6.7050 | 2026-12-04 |", valuation)
+        self.assertLess(valuation.index("美元兑人民币中间价"), valuation.index("巴菲特指数"))
+        self.assertLess(valuation.index("巴菲特指数"), valuation.index("股票分组"))
         self.assertIn("| 中证2000 |", valuation)
         self.assertIn("| 科创50 |", valuation)
         self.assertIn("| 百元股 | 0 | 暂无 | — |", valuation)
@@ -185,13 +204,20 @@ class WorkflowTest(unittest.TestCase):
             etf_section,
         )
         self.assertIn(
-            "| 中信期货代客合计 | 40 | 60 | -20 | +4 | +2 | +2 |",
+            "| 中信期货代客合计 | 40 | 60 | -20 | +4 | +0 | +4 |",
             markdown_path.read_text(),
         )
+        self.assertIn(
+            "| 2026-12-04 | IF | 沪深300 | 暂无 | -5 | +1 | +0 | +0 |",
+            markdown,
+        )
+        self.assertIn("### 净持仓变化与下一交易日指数涨跌频率", markdown)
+        self.assertIn("| 中信期货代客净增 | 暂无样本 |", markdown)
+        self.assertNotIn("同日指数涨跌", markdown)
 
         recovered = graph.invoke(request)["result"]
         self.assertEqual({"up": 0, "down": 1}, recovered["closing_limits"])
-        _, markdown_path = daily_report(self.root, recovered)
+        _, markdown_path, _ = daily_report(self.root, recovered)
         self.assertIn("涨停0家，跌停1家", markdown_path.read_text())
         self.assertEqual(recovered, graph.invoke(request)["result"])
         self.assertEqual(2, self.providers.market.call_count)
@@ -201,7 +227,89 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(6, self.providers.index_dividend_yield.call_count)
         self.providers.treasury_yields.assert_called_once_with(self.today)
         self.providers.usd_cny_parity.assert_called_once_with(self.today)
-        self.providers.futures_positions.assert_called_once_with(self.today)
+        self.assertEqual(20, self.providers.futures_ranks.call_count)
+
+    def test_futures_comparison_aligns_sessions_and_retries_only_missing_variety(self):
+        sessions = [
+            "2026-11-27",
+            "2026-11-30",
+            "2026-12-01",
+            "2026-12-02",
+            "2026-12-03",
+            "2026-12-04",
+        ]
+        self.providers.calendar.return_value = sessions
+        self.providers.index_closes.side_effect = lambda code, start, end: (
+            {sessions[0]: 100, sessions[1]: 102, sessions[3]: 103, sessions[4]: 101}
+            if code == "000300"
+            else dict.fromkeys(sessions, 100)
+        )
+        self.providers.index_quotes.return_value = {"000300": 110}
+        ranks = [RankPosition("中信期货(代客)", 10, 1, "其他机构", 15, 2)]
+        self.providers.futures_ranks.return_value = ranks
+        missing = (self.today, "IC")
+
+        def rankings(day, variety):
+            if (day, variety) == missing:
+                raise DataUnavailable("not published")
+            return ranks
+
+        self.providers.futures_ranks.side_effect = rankings
+        legacy = [{"scope": "cached total"}]
+        self.store.put("cffex_positions", self.today.isoformat(), legacy)
+        tracking = self.service.benchmark_tracking(self.today, self.today, False)
+        daily_returns = tracking["daily_returns"]
+        total, history = self.service.futures_comparison(
+            self.today, daily_returns, False
+        )
+
+        self.assertEqual(legacy, total)
+        self.assertEqual(20, len(history))
+        self.assertEqual(sessions[1:][::-1], [row["trade_date"] for row in history[::4]])
+        self.assertEqual(
+            ["000300", "000905", "000852", "000016"],
+            [row["index_code"] for row in history[:4]],
+        )
+        self.assertAlmostEqual((110 / 101 - 1) * 100, history[0]["index_change_pct"])
+        self.assertEqual(0.0, history[1]["index_change_pct"])
+        self.assertIsNone(history[1]["positions"])
+        self.assertIsNone(history[8]["index_change_pct"])
+        self.assertAlmostEqual(2.0, history[-4]["index_change_pct"])
+        self.assertEqual(20, self.providers.futures_ranks.call_count)
+
+        self.providers.futures_ranks.reset_mock(side_effect=True)
+        total, history = self.service.futures_comparison(
+            self.today, daily_returns, False
+        )
+        self.providers.futures_ranks.assert_called_once_with(*missing)
+        self.assertEqual(40, total[0]["net"])
+        self.assertEqual(-2, history[1]["positions"][1]["net_change"])
+
+    def test_position_frequencies_pair_only_the_next_session_and_same_index(self):
+        positions = aggregate_positions(
+            [RankPosition("中信期货(代客)", 8, 1, "机构甲", 10, 2)]
+        )
+        history = [
+            {
+                "trade_date": day,
+                "variety": variety,
+                "index_change_pct": change,
+                "positions": groups,
+            }
+            for day, variety, change, groups in (
+                ("2026-12-08", "IF", 2, positions),
+                ("2026-12-07", "IF", None, None),
+                ("2026-12-07", "IC", 3, None),
+                ("2026-12-04", "IF", 1, positions),
+                ("2026-12-04", "IC", 0, positions),
+            )
+        ]
+        baseline, citic, other, joint = position_change_frequencies(history)
+        self.assertEqual({"up": 2, "down": 0, "flat": 0}, baseline["next_session"])
+        self.assertNotIn("same_session", baseline)
+        self.assertEqual({"up": 1, "down": 0, "flat": 0}, citic["next_session"])
+        self.assertEqual(citic["next_session"], other["next_session"])
+        self.assertEqual(citic["next_session"], joint["next_session"])
 
     def test_index_valuation_falls_back_to_previous_session_with_dates(self):
         prior_sessions = ["2026-12-02", "2026-12-03"]
@@ -730,6 +838,12 @@ class WorkflowTest(unittest.TestCase):
             "methodology": "以2025年全年日度份额峰值作为去年参考高点。",
             "summary": position_summary(rows),
             "etfs": rows,
+            "buffett_indicator": {
+                "percent": 80.0,
+                "market_cap_cny": 80e12,
+                "market_cap_date": "2026-12-07",
+                "gdp": {"year": 2025, "cny": 100e12},
+            },
         }
 
         json_path, html_path = huijin_report(self.root, report)
@@ -737,12 +851,17 @@ class WorkflowTest(unittest.TestCase):
         html = html_path.read_text()
         self.assertEqual(report, json.loads(json_path.read_text()))
         self.assertIn("股市有风险，投资需谨慎", html)
+        self.assertIn("80.00% · A 股总市值 80.00 万亿元（2026-12-07）", html)
         self.assertIn("中央汇金宽基ETF份额跟踪", html)
         self.assertIn("回到参考高点进度", html)
         self.assertIn("当前跟踪的宽基ETF基金总份额为", html)
         self.assertIn("+20.00亿份", html)
         self.assertIn("80.00%", html)
         self.assertIn("不能直接证明增减持来自中央汇金", html)
+        self.assertIn('id="copy"', html)
+        self.assertIn("复制正文", html)
+        self.assertIn('id="article"', html)
+        self.assertIn("正文已复制", html)
         self.assertNotIn("<style", html)
 
     def test_index_2000_closes_use_official_csi_history(self):

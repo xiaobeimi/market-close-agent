@@ -2,11 +2,18 @@ import csv
 import io
 import re
 from datetime import date
-from typing import NamedTuple
+from itertools import pairwise
+from typing import Any, NamedTuple
 
 from .models import DataUnavailable, compact
 
-VARIETIES = ("IF", "IC", "IM", "IH")
+FUTURES_INDEX_CODES = {
+    "IF": "000300",
+    "IC": "000905",
+    "IM": "000852",
+    "IH": "000016",
+}
+VARIETIES = tuple(FUTURES_INDEX_CODES)
 CITIC_MEMBER = "中信期货"
 CITIC_CLIENT = "中信期货(代客)"
 
@@ -104,3 +111,40 @@ def aggregate_positions(ranks: list[RankPosition]) -> list[dict[str, str | int]]
         group["net"] = group["long"] - group["short"]
         group["net_change"] = group["long_change"] - group["short_change"]
     return groups
+
+
+def position_change_frequencies(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    returns = {
+        (row["trade_date"], row["variety"]): row["index_change_pct"] for row in history
+    }
+    next_sessions = dict(pairwise(sorted({day for day, _ in returns})))
+    totals = {}
+    for row in history:
+        changes = tuple(
+            (group["scope"], (group["net_change"] > 0) - (group["net_change"] < 0))
+            for group in row["positions"] or []
+        )
+        conditions = [(), *((group,) for group in changes)]
+        if len(changes) == 2:
+            conditions.append(changes)
+        following = next_sessions.get(row["trade_date"])
+        change = returns.get((following, row["variety"])) if following else None
+        outcome = None
+        if change is not None:
+            outcome = "up" if change > 0 else "down" if change < 0 else "flat"
+        for condition in conditions:
+            counts = totals.setdefault(condition, dict.fromkeys(("up", "down", "flat"), 0))
+            if outcome is not None:
+                counts[outcome] += 1
+    return [
+        {
+            "conditions": [
+                {"scope": scope, "direction": sign} for scope, sign in condition
+            ],
+            "next_session": totals[condition],
+        }
+        for condition in sorted(
+            totals,
+            key=lambda groups: (len(groups), tuple((scope, -sign) for scope, sign in groups)),
+        )
+    ]

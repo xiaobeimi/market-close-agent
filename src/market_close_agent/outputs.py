@@ -2,6 +2,7 @@ import csv
 import io
 import json
 import os
+import re
 from base64 import b64encode
 from datetime import date, timedelta
 from html import escape
@@ -9,6 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
+from .benchmarks import BENCHMARKS
 from .huijin import holding_baselines, huijin_trend_start
 from .models import VolumePoint
 from .morning import MORNING_ETFS
@@ -64,15 +66,20 @@ def prune_reports(
     cutoff = trade_date - timedelta(days=retention_days)
     removed = []
     for path in directory.iterdir() if directory.exists() else ():
-        if path.suffix not in {".md", ".json", ".html"}:
+        if path.suffix not in {".md", ".json", ".html", ".png"}:
             continue
         prefix = next(
             (value for value in prefixes if path.stem.startswith(f"{value}-")),
             None,
         )
-        if prefix is None or (path.suffix == ".html" and prefix != "morning"):
+        if prefix is None:
             continue
         raw_date = path.stem.removeprefix(f"{prefix}-")
+        if path.suffix == ".png":
+            match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})-(?:buffett|douyin-\d{2})", raw_date)
+            if match is None:
+                continue
+            raw_date = match[1]
         try:
             report_date = date.fromisoformat(raw_date)
         except ValueError:
@@ -81,6 +88,90 @@ def prune_reports(
             path.unlink(missing_ok=True)
             removed.append(path)
     return removed
+
+
+BUFFETT_TITLE = "巴菲特指数（资产证券化率）"
+BUFFETT_NOTE = (
+    "分子为沪深北 A 股总市值，分母为中国大陆最近一个有数据的完整年度名义 GDP。"
+    "分子不含港股（包括 H 股）、其他境外上市股份、B 股、新三板、基金及债券。"
+    "GDP 涵盖未上市企业等经济活动，且年度数据更新慢于每日市值。"
+    "上市覆盖率、行业结构及 IPO 等也会影响比率，跨市场比较时应核对口径，并把它作为估值参考之一。"
+)
+
+
+def buffett_summary(indicator: dict[str, Any] | None) -> str:
+    indicator = indicator or {}
+    percent = indicator.get("percent")
+    ratio = f"{percent:.2f}%" if percent is not None else "暂无"
+    cap = indicator.get("market_cap_cny")
+    cap_text = (
+        f"{cap / 1e12:.2f} 万亿元（{indicator['market_cap_date']}）"
+        if cap is not None else "暂无"
+    )
+    gdp = indicator.get("gdp")
+    gdp_text = f"{gdp['cny'] / 1e12:.2f} 万亿元（{gdp['year']} 年）" if gdp else "暂无"
+    return f"{ratio} · A 股总市值 {cap_text} · 名义 GDP {gdp_text}"
+
+
+def buffett_html(report: dict[str, Any]) -> str:
+    if "buffett_indicator" not in report:
+        return ""
+    return f"""<h2 style="margin:24px 0 8px;font-size:18px;">{BUFFETT_TITLE}</h2>
+    <p><strong>{escape(buffett_summary(report['buffett_indicator']))}</strong></p>
+    <p style="font-size:13px;color:#5d6670;">{BUFFETT_NOTE}</p>
+    {buffett_chart_html(buffett_trend_png(report.get('buffett_trend', {})))}"""
+
+
+def buffett_trend_png(trend: dict[str, Any]) -> bytes:
+    closes = trend.get("sse_closes", {})
+    ratios = trend.get("ratios", [])
+    if len(closes) < 2 or len(ratios) < 2:
+        return b""
+
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
+    from matplotlib.figure import Figure
+    from matplotlib.ticker import PercentFormatter
+
+    figure = Figure(figsize=(7.2, 3.5), dpi=170, layout="constrained", facecolor="white")
+    axis = figure.subplots()
+    right = axis.twinx()
+    blue, orange = "#2458a6", "#a14a16"
+    dates = sorted(closes)
+    axis.plot([date.fromisoformat(day) for day in dates], [closes[day] for day in dates],
+              color=blue, linewidth=1.3)
+    right.plot([date.fromisoformat(row["date"]) for row in ratios],
+               [row["percent"] for row in ratios], color=orange,
+               linewidth=1.5, marker="o", markersize=2.6)
+    axis.set_ylabel("SSE Composite (points)", color=blue)
+    right.set_ylabel("A-share market cap / GDP", color=orange)
+    right.yaxis.set_major_formatter(PercentFormatter(100, decimals=0))
+    axis.tick_params(axis="y", colors=blue)
+    right.tick_params(axis="y", colors=orange)
+    locator = AutoDateLocator(minticks=4, maxticks=8)
+    axis.xaxis.set_major_locator(locator)
+    axis.xaxis.set_major_formatter(ConciseDateFormatter(locator))
+    axis.set_xlim(date.fromisoformat(dates[0]), date.fromisoformat(dates[-1]))
+    axis.grid(axis="y", color="#e2e8f0", linewidth=0.7)
+    axis.set_title("SSE Composite and A-share Buffett Indicator", loc="left")
+    png = io.BytesIO()
+    FigureCanvasAgg(figure).print_png(png)
+    return png.getvalue()
+
+
+def buffett_chart_html(png: bytes) -> str:
+    if not png:
+        return ""
+    return (
+        '<p style="margin:16px 0 6px;"><img style="display:block;width:100%;height:auto;" '
+        f'src="data:image/png;base64,{b64encode(png).decode()}" '
+        'alt="近三年上证指数与 A 股资产证券化率对比"></p>'
+        '<p style="margin:6px 0 18px;color:#526071;font-size:13px;">'
+        '蓝线为上证指数日收盘价（左轴），橙线为沪深北 A 股资产证券化率（右轴）。'
+        '橙色圆点为有数据的历史月末与本地收盘观测，连线用于查看趋势。'
+        '历史月末市值取自深交所市场统计、清华证研院月报，以及沪深交易所和北交所研报。'
+        '历史月末比率使用各观测年份的上一年名义 GDP 现行值。</p>'
+    )
 
 
 def valuation_tables(
@@ -130,6 +221,11 @@ def valuation_tables(
             (f"{rate:.4f}", trade_date) if rate is not None else ("暂无", "—")
         )
         lines.append(f"| 美元兑人民币中间价 | {parity} | {observed} |")
+    if "buffett_indicator" in valuation:
+        lines.extend([
+            "", f"### {BUFFETT_TITLE}", "",
+            f"**{buffett_summary(valuation['buffett_indicator'])}**", "", BUFFETT_NOTE,
+        ])
 
     stock_rows = []
     if (hundred_yuan := groups.get("hundred_yuan")) is not None:
@@ -616,15 +712,7 @@ def huijin_report(directory: Path, report: dict[str, Any]) -> list[Path]:
         else "当前份额暂无法与去年参考高点比较。"
     )
     baseline_year = report["baseline_year"]
-    html = f"""<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{escape(report["report_date"])} 中央汇金宽基ETF份额跟踪</title>
-</head>
-<body style="margin:0;padding:0;background:#f3f5f7;color:#20242a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;line-height:1.75;">
-  <div style="max-width:760px;margin:0 auto;background:#ffffff;padding:28px 22px 36px;box-sizing:border-box;">
+    article = f"""<div id="article" style="max-width:760px;margin:0 auto;background:#ffffff;padding:28px 22px 36px;box-sizing:border-box;color:#20242a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;line-height:1.75;">
     <div style="padding:13px 16px;background:#fff8e6;border-left:4px solid #c58b2a;color:#6b4a10;font-size:14px;margin-bottom:24px;">
       <strong>股市有风险，投资需谨慎。</strong>本文仅作为自己对市场理解的记录，不构成任何投资建议。投资者应自行承担投资风险。
     </div>
@@ -653,21 +741,24 @@ def huijin_report(directory: Path, report: dict[str, Any]) -> list[Path]:
     <p style="margin:26px 0 0;padding-top:16px;border-top:1px solid #e1e5e9;color:#8a929b;font-size:12px;">
       数据来源：上海证券交易所、深圳证券交易所公开ETF份额数据。行情与份额可能因交易所发布时间不同而存在一个交易日的滞后。
     </p>
+    {buffett_html(report)}
     <p style="margin:16px 0 0;color:#334155;">{escape(HUIJIN_CLOSING_NOTE)}</p>
-  </div>
-</body>
-</html>
-"""
+  </div>"""
+    html = wechat_article_shell(
+        f'{report["report_date"]} 中央汇金宽基ETF份额跟踪', article
+    )
     write_bytes(html_path, html.encode())
     return [json_path, html_path]
 
 
 def futures_position_table(rows: list[dict[str, Any]] | None) -> list[str]:
-    if rows is None:
-        return ["当日持仓排名数据暂无。"]
     lines = [
         "汇总 IF、IC、IM、IH 的有效近月和远月合约。其他机构为中金所公开榜单上除中信期货外的会员，单位为手。",
         "",
+    ]
+    if rows is None:
+        return [*lines, "当日持仓合计暂无。"]
+    lines += [
         "| 席位 | 多单 | 空单 | 净持仓 | 多单增减 | 空单增减 | 净增减 |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
@@ -676,6 +767,80 @@ def futures_position_table(rows: list[dict[str, Any]] | None) -> list[str]:
             f"| {row['scope']} | {row['long']:,} | {row['short']:,} | {row['net']:+,} | "
             f"{row['long_change']:+,} | {row['short_change']:+,} | {row['net_change']:+,} |"
         )
+    return lines
+
+
+def futures_comparison_table(rows: list[dict[str, Any]]) -> list[str]:
+    lines = [
+        "### 最近5个交易日持仓与标的指数涨跌",
+        "",
+        (
+            "指数涨跌幅以该日收盘价相对上一交易日收盘价计算。净持仓为多单减空单，"
+            "净增减为榜单上的多单增减减去空单增减，单位为手。"
+        ),
+        "",
+        (
+            "| 交易日 | 期货品种 | 标的指数 | 指数涨跌幅 | 中信期货代客净持仓 | "
+            "中信期货代客净增减 | 其他机构净持仓 | 其他机构净增减 |"
+        ),
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for row in rows:
+        change = row["index_change_pct"]
+        index_return = f"{change:+.2f}%" if change is not None else "暂无"
+        positions = row["positions"]
+        holdings = (
+            [
+                f"{group[field]:+,}"
+                for group in positions
+                for field in ("net", "net_change")
+            ]
+            if positions is not None
+            else ["暂无"] * 4
+        )
+        lines.append(
+            f"| {row['trade_date']} | {row['variety']} | {BENCHMARKS[row['index_code']]} | "
+            f"{index_return} | " + " | ".join(holdings) + " |"
+        )
+    return lines
+
+
+def futures_frequency_table(rows: list[dict[str, Any]]) -> list[str]:
+    def frequency(counts: dict[str, int]) -> str:
+        total = sum(counts.values())
+        if not total:
+            return "暂无样本"
+        outcomes = [("up", "涨"), ("down", "跌")]
+        if counts["flat"]:
+            outcomes.append(("flat", "平"))
+        return " · ".join(
+            f"{label} {counts[key] / total:.1%}（{counts[key]}/{total}）"
+            for key, label in outcomes
+        )
+
+    directions = {1: "净增", -1: "净减", 0: "持平"}
+    scopes = {
+        "中信期货代客合计": "中信期货代客",
+        "其他机构合计": "其他上榜机构",
+    }
+    lines = [
+        "### 净持仓变化与下一交易日指数涨跌频率",
+        "",
+        (
+            "合并 IF、IC、IM、IH 的五日记录。每条记录匹配同一标的指数在下一交易日的涨跌，"
+            "分母为满足持仓条件且截至报告日已有次日收盘结果的记录数。"
+            "同日的不同指数可能联动，五日频率仅供参考。"
+        ),
+        "",
+        "| 净持仓变化 | 下一交易日指数涨跌 |",
+        "| --- | --- |",
+    ]
+    for row in rows:
+        condition = "、".join(
+            f"{scopes.get(item['scope'], item['scope'])}{directions[item['direction']]}"
+            for item in row["conditions"]
+        ) or "全部指数记录（基准）"
+        lines.append(f"| {condition} | {frequency(row['next_session'])} |")
     return lines
 
 
@@ -706,6 +871,78 @@ def benchmark_sections(tracking: dict[str, Any]) -> list[str]:
         ]
     )
     return lines
+
+
+def wechat_article_shell(title: str, article: str) -> str:
+    return f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(title)}</title></head>
+<body style="margin:0;background:#f3f6fa;">
+<div style="max-width:760px;margin:auto;padding:12px 16px;font-family:system-ui,sans-serif;">
+  <button type="button" id="copy" style="padding:8px 14px;cursor:pointer;">复制正文</button>
+  <span id="copy-status" role="status" style="font-size:13px;margin-left:8px;"></span>
+</div>
+{article}
+<script>
+document.getElementById('copy').addEventListener('click', () => {{
+  const selection = window.getSelection();
+  const range = document.createRange();
+  range.selectNodeContents(document.getElementById('article'));
+  selection.removeAllRanges();
+  selection.addRange(range);
+  let copied = false;
+  try {{ copied = document.execCommand('copy'); }} catch {{}}
+  document.getElementById('copy-status').textContent = copied ? '正文已复制' : '正文已选中，请按 Ctrl+C 或 ⌘C';
+}});
+</script>
+</body></html>"""
+
+
+def daily_wechat_html(lines: list[str], png: bytes) -> str:
+    def inline(value: str) -> str:
+        return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escape(value))
+
+    def table_row(line: str, heading: bool) -> str:
+        tag = "th" if heading else "td"
+        fill = "background:#edf3fb;font-weight:600;" if heading else ""
+        cells = "".join(
+            f'<{tag} style="border:1px solid #d9e2ee;padding:6px 4px;{fill}">'
+            f"{inline(cell.strip())}</{tag}>"
+            for cell in line.strip("|").split("|")
+        )
+        return f"<tr>{cells}</tr>"
+
+    sections = []
+    table = False
+    for line in [*lines, ""]:
+        if line.startswith("|"):
+            if not table:
+                sections.append('<table style="border-collapse:collapse;width:100%;font-size:12px;margin:10px 0 16px;table-layout:fixed;overflow-wrap:anywhere;">')
+            if not re.fullmatch(r"[|\s:\-]+", line):
+                sections.append(table_row(line, heading=not table))
+            table = True
+            continue
+        if table:
+            sections.append("</table>")
+            table = False
+        if line == RISK_NOTICE:
+            sections.append(f'<p style="padding:12px;background:#fff6e5;color:#6b4a10;font-size:13px;">{inline(line)}</p>')
+        elif line.startswith("#"):
+            marker, title = line.split(" ", 1)
+            level = len(marker)
+            size = {1: 26, 2: 20, 3: 16}[level]
+            sections.append(f'<h{level} style="margin:22px 0 9px;color:#173354;font-size:{size}px;line-height:1.45;">{inline(title)}</h{level}>')
+        elif line:
+            sections.append(f'<p style="margin:8px 0 14px;">{inline(line)}</p>')
+            if line == BUFFETT_NOTE:
+                sections.append(buffett_chart_html(png))
+    article = "\n".join(sections)
+    wrapped = (
+        '<section id="article" style="box-sizing:border-box;max-width:760px;'
+        "margin:auto;padding:18px 16px 30px;background:#fff;color:#26344a;"
+        "font-family:system-ui,'PingFang SC','Microsoft YaHei',sans-serif;"
+        f'font-size:15px;line-height:1.75;">\n{article}\n</section>'
+    )
+    return wechat_article_shell("公众号版 A 股收盘日报", wrapped)
 
 
 def daily_report(directory: Path, report: dict[str, Any]) -> list[Path]:
@@ -776,6 +1013,10 @@ def daily_report(directory: Path, report: dict[str, Any]) -> list[Path]:
                 *futures_position_table(report["futures_positions"]),
             ]
         )
+        if history := report.get("futures_positions_history"):
+            lines.extend(["", *futures_comparison_table(history)])
+        if frequencies := report.get("futures_position_frequencies"):
+            lines.extend(["", *futures_frequency_table(frequencies)])
     if report["watchlist"]:
         lines.extend(["", "## 自选股", ""])
     for row in report["watchlist"]:
@@ -788,6 +1029,10 @@ def daily_report(directory: Path, report: dict[str, Any]) -> list[Path]:
                 f" · 成交量（股）{display(row['volume_shares'])}"
             )
     write_bytes(paths[1], ("\n".join(lines) + "\n").encode())
+    png = buffett_trend_png(report.get("buffett_trend", {}))
+    html_path = stem.with_suffix(".html")
+    write_bytes(html_path, daily_wechat_html(lines, png).encode())
+    paths.append(html_path)
     return paths
 
 

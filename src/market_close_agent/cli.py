@@ -86,7 +86,7 @@ def parser() -> argparse.ArgumentParser:
     )
     subcommands = cli.add_subparsers(dest="task", required=True)
     daily = subcommands.add_parser(
-        "daily", help="write the fixed closing report as Markdown and JSON"
+        "daily", help="write the WeChat-ready HTML closing report, Markdown, and JSON"
     )
     daily.add_argument(
         "--date",
