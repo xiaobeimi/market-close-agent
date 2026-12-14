@@ -1,0 +1,442 @@
+{
+  "schema_version": 2,
+  "trade_date": "2026-12-08",
+  "universe": "SH/SZ/BJ A-shares in the selected provider's market snapshot",
+  "market_source": "tencent",
+  "metrics": {
+    "listed_in_snapshot": 5583,
+    "traded": 5579,
+    "missing_return": 0,
+    "missing_turnover": 0,
+    "advancing": 5235,
+    "declining": 312,
+    "unchanged": 32,
+    "median_return_pct": 3.41,
+    "total_volume_shares": 105058248148,
+    "total_turnover_cny": 1568606730000.0
+  },
+  "previous_session": {
+    "trade_date": "2026-12-07",
+    "source": "ths",
+    "volume_shares": 104066122000,
+    "turnover_cny": 1585116500000.0
+  },
+  "closing_limits": {
+    "up": 111,
+    "down": 10
+  },
+  "valuation": {
+    "indices": [
+      {
+        "code": "000985",
+        "name": "中证全指（全A代表）",
+        "pe_ttm": 16.02,
+        "pe_percentile_5y": 42.78647980214345,
+        "pe_history_observations": 2426,
+        "pe_date": "2026-12-07",
+        "pe_percentile_available": null,
+        "pe_history_start": "2016-12-08",
+        "dividend_yield_pct": 1.96,
+        "dividend_date": "2026-12-07"
+      },
+      {
+        "code": "000300",
+        "name": "沪深300",
+        "pe_ttm": 13.11,
+        "pe_percentile_5y": 48.969497114591924,
+        "pe_history_observations": 2426,
+        "pe_date": "2026-12-07",
+        "pe_percentile_available": null,
+        "pe_history_start": "2016-12-08",
+        "dividend_yield_pct": 2.69,
+        "dividend_date": "2026-12-07"
+      },
+      {
+        "code": "000905",
+        "name": "中证500",
+        "pe_ttm": 21.33,
+        "pe_percentile_5y": 54.65787304204452,
+        "pe_history_observations": 2426,
+        "pe_date": "2026-12-07",
+        "pe_percentile_available": null,
+        "pe_history_start": "2016-12-08",
+        "dividend_yield_pct": 1.54,
+        "dividend_date": "2026-12-07"
+      },
+      {
+        "code": "000852",
+        "name": "中证1000",
+        "pe_ttm": 24.11,
+        "pe_percentile_5y": 36.43858202802968,
+        "pe_history_observations": 2426,
+        "pe_date": "2026-12-07",
+        "pe_percentile_available": null,
+        "pe_history_start": "2016-12-08",
+        "dividend_yield_pct": 1.26,
+        "dividend_date": "2026-12-07"
+      },
+      {
+        "code": "932000",
+        "name": "中证2000",
+        "pe_ttm": 33.11,
+        "pe_percentile_5y": null,
+        "pe_history_observations": 844,
+        "pe_date": "2026-12-07",
+        "pe_percentile_available": 41.943127962085306,
+        "pe_history_start": "2023-06-13",
+        "dividend_yield_pct": 0.96,
+        "dividend_date": "2026-12-07"
+      },
+      {
+        "code": "000688",
+        "name": "科创50",
+        "pe_ttm": 60.17,
+        "pe_percentile_5y": null,
+        "pe_history_observations": 1558,
+        "pe_date": "2026-12-07",
+        "pe_percentile_available": 61.16816431322208,
+        "pe_history_start": "2020-07-06",
+        "dividend_yield_pct": 0.3,
+        "dividend_date": "2026-12-07"
+      }
+    ],
+    "treasury_10y": {
+      "cn": {
+        "date": "2026-12-08",
+        "percent": 1.5461
+      },
+      "us": {
+        "date": "2026-12-07",
+        "percent": 5.01
+      }
+    },
+    "usd_cny_parity": 6.7062
+  },
+  "benchmark_tracking": {
+    "index_rankings": {
+      "5": [
+        {
+          "name": "中证500",
+          "percent": 0.4160791581747425
+        },
+        {
+          "name": "中证1000",
+          "percent": -0.3289516160272621
+        },
+        {
+          "name": "科创50",
+          "percent": -0.40242622185932
+        },
+        {
+          "name": "上证50",
+          "percent": -0.7516521567771717
+        },
+        {
+          "name": "中证2000",
+          "percent": -0.8940459608691831
+        },
+        {
+          "name": "沪深300",
+          "percent": -1.6762732499320143
+        },
+        {
+          "name": "深证成指",
+          "percent": -2.1204458317350516
+        },
+        {
+          "name": "创业板指",
+          "percent": -5.396725109250777
+        }
+      ],
+      "20": [
+        {
+          "name": "科创50",
+          "percent": 7.995130511770565
+        },
+        {
+          "name": "上证50",
+          "percent": 1.7100859731117746
+        },
+        {
+          "name": "沪深300",
+          "percent": -1.1152691107163881
+        },
+        {
+          "name": "中证500",
+          "percent": -1.8432444713951002
+        },
+        {
+          "name": "深证成指",
+          "percent": -4.210810974297119
+        },
+        {
+          "name": "中证1000",
+          "percent": -6.144974587193886
+        },
+        {
+          "name": "创业板指",
+          "percent": -6.356638871071196
+        },
+        {
+          "name": "中证2000",
+          "percent": -7.9057246260541
+        }
+      ]
+    },
+    "etfs": [
+      {
+        "code": "510050",
+        "benchmark": "上证50",
+        "date": "2026-12-08",
+        "shares": null,
+        "changes": {
+          "1": null,
+          "5": null,
+          "20": null
+        },
+        "distance_from_low_pct": 3.5074005159992865,
+        "share_additions_near_low": {
+          "added": 7,
+          "total": 12
+        },
+        "share_additions_elsewhere": {
+          "added": 4,
+          "total": 7
+        }
+      },
+      {
+        "code": "510300",
+        "benchmark": "沪深300",
+        "date": "2026-12-08",
+        "shares": null,
+        "changes": {
+          "1": null,
+          "5": null,
+          "20": null
+        },
+        "distance_from_low_pct": 2.9654408143162136,
+        "share_additions_near_low": {
+          "added": 10,
+          "total": 14
+        },
+        "share_additions_elsewhere": {
+          "added": 3,
+          "total": 5
+        }
+      },
+      {
+        "code": "510310",
+        "benchmark": "沪深300",
+        "date": "2026-12-08",
+        "shares": null,
+        "changes": {
+          "1": null,
+          "5": null,
+          "20": null
+        },
+        "distance_from_low_pct": 2.9654408143162136,
+        "share_additions_near_low": {
+          "added": 10,
+          "total": 14
+        },
+        "share_additions_elsewhere": {
+          "added": 3,
+          "total": 5
+        }
+      },
+      {
+        "code": "510330",
+        "benchmark": "沪深300",
+        "date": "2026-12-08",
+        "shares": null,
+        "changes": {
+          "1": null,
+          "5": null,
+          "20": null
+        },
+        "distance_from_low_pct": 2.9654408143162136,
+        "share_additions_near_low": {
+          "added": 10,
+          "total": 14
+        },
+        "share_additions_elsewhere": {
+          "added": 1,
+          "total": 5
+        }
+      },
+      {
+        "code": "159919",
+        "benchmark": "沪深300",
+        "date": "2026-12-08",
+        "shares": null,
+        "changes": {
+          "1": null,
+          "5": null,
+          "20": null
+        },
+        "distance_from_low_pct": 2.9654408143162136,
+        "share_additions_near_low": {
+          "added": 0,
+          "total": 0
+        },
+        "share_additions_elsewhere": {
+          "added": 0,
+          "total": 0
+        }
+      },
+      {
+        "code": "159915",
+        "benchmark": "创业板指",
+        "date": "2026-12-08",
+        "shares": null,
+        "changes": {
+          "1": null,
+          "5": null,
+          "20": null
+        },
+        "distance_from_low_pct": 6.972952674049049,
+        "share_additions_near_low": {
+          "added": 0,
+          "total": 0
+        },
+        "share_additions_elsewhere": {
+          "added": 0,
+          "total": 0
+        }
+      },
+      {
+        "code": "588000",
+        "benchmark": "科创50",
+        "date": "2026-12-08",
+        "shares": null,
+        "changes": {
+          "1": null,
+          "5": null,
+          "20": null
+        },
+        "distance_from_low_pct": 18.664443054686966,
+        "share_additions_near_low": {
+          "added": 1,
+          "total": 1
+        },
+        "share_additions_elsewhere": {
+          "added": 8,
+          "total": 18
+        }
+      },
+      {
+        "code": "159903",
+        "benchmark": "深证成指",
+        "date": "2026-12-08",
+        "shares": null,
+        "changes": {
+          "1": null,
+          "5": null,
+          "20": null
+        },
+        "distance_from_low_pct": 6.78438403655677,
+        "share_additions_near_low": {
+          "added": 0,
+          "total": 0
+        },
+        "share_additions_elsewhere": {
+          "added": 0,
+          "total": 0
+        }
+      },
+      {
+        "code": "510500",
+        "benchmark": "中证500",
+        "date": "2026-12-08",
+        "shares": null,
+        "changes": {
+          "1": null,
+          "5": null,
+          "20": null
+        },
+        "distance_from_low_pct": 11.257235637026,
+        "share_additions_near_low": {
+          "added": 7,
+          "total": 9
+        },
+        "share_additions_elsewhere": {
+          "added": 3,
+          "total": 10
+        }
+      },
+      {
+        "code": "512100",
+        "benchmark": "中证1000",
+        "date": "2026-12-08",
+        "shares": null,
+        "changes": {
+          "1": null,
+          "5": null,
+          "20": null
+        },
+        "distance_from_low_pct": 11.627595881298088,
+        "share_additions_near_low": {
+          "added": 9,
+          "total": 9
+        },
+        "share_additions_elsewhere": {
+          "added": 6,
+          "total": 10
+        }
+      },
+      {
+        "code": "563300",
+        "benchmark": "中证2000",
+        "date": "2026-12-08",
+        "shares": null,
+        "changes": {
+          "1": null,
+          "5": null,
+          "20": null
+        },
+        "distance_from_low_pct": 10.196044968748001,
+        "share_additions_near_low": {
+          "added": 1,
+          "total": 7
+        },
+        "share_additions_elsewhere": {
+          "added": 5,
+          "total": 12
+        }
+      }
+    ]
+  },
+  "stock_groups": {
+    "hundred_yuan": {
+      "stocks": 152,
+      "median_return_pct": 2.6900000000000004
+    },
+    "microcaps": {
+      "stocks": 400,
+      "market_cap_coverage": 5579,
+      "median_market_cap_cny": 1258500000.0,
+      "median_return_pct": 3.725
+    }
+  },
+  "futures_positions": [
+    {
+      "scope": "中信期货代客合计",
+      "long": 186200,
+      "short": 266133,
+      "long_change": 8398,
+      "short_change": 6992,
+      "net": -79933,
+      "net_change": 1406
+    },
+    {
+      "scope": "其他机构合计",
+      "long": 757313,
+      "short": 782227,
+      "long_change": 2034,
+      "short_change": 8903,
+      "net": -24914,
+      "net_change": -6869
+    }
+  ],
+  "watchlist": []
+}

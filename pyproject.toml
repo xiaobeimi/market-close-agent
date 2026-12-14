@@ -1,0 +1,19 @@
+[project]
+name = "market-close-agent"
+version = "0.1.0"
+description = "Manually triggered A-share closing reports and volume analysis"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "akshare>=1.20.74,<1.21",
+    "langgraph>=1,<2",
+    "matplotlib>=3.10,<4",
+    "requests>=2.32,<3",
+]
+
+[project.scripts]
+market-close = "market_close_agent.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"

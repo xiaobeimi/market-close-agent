@@ -1,0 +1,1743 @@
+{
+  "schema_version": 1,
+  "report_date": "2026-12-09",
+  "generated_at": "2026-12-09T14:14:45.714726+08:00",
+  "markets": {
+    "us_indices": [
+      {
+        "name": "道琼斯工业指数",
+        "price": 50738.8,
+        "change_pct": 0.63107130199338,
+        "unit": "点",
+        "quote_time": "2026-12-08 16:30:37"
+      },
+      {
+        "name": "标普500指数",
+        "price": 7257.08,
+        "change_pct": 0.47822511194122175,
+        "unit": "点",
+        "quote_time": "2026-12-08 16:27:48"
+      },
+      {
+        "name": "纳斯达克综合指数",
+        "price": 24026.1,
+        "change_pct": 0.8396695380348485,
+        "unit": "点",
+        "quote_time": "2026-12-08 17:15:59"
+      }
+    ],
+    "foreign": [
+      {
+        "name": "COMEX黄金",
+        "price": 3779.452,
+        "change_pct": -0.4647757499144034,
+        "unit": "美元/盎司",
+        "quote_time": "2026-12-09 14:14:46"
+      },
+      {
+        "name": "COMEX白银",
+        "price": 45.159,
+        "change_pct": -0.4255600635032608,
+        "unit": "美元/盎司",
+        "quote_time": "2026-12-09 14:14:05"
+      },
+      {
+        "name": "COMEX铜",
+        "price": 560.375,
+        "change_pct": 0.4166293342890537,
+        "unit": "美分/磅",
+        "quote_time": "2026-12-09 14:14:27"
+      },
+      {
+        "name": "富时中国A50期货",
+        "price": 12607.2,
+        "change_pct": 0.017453391511312866,
+        "unit": "点",
+        "quote_time": "2026-12-09 14:14:44"
+      },
+      {
+        "name": "NYMEX原油",
+        "price": 82.007,
+        "change_pct": -0.34390569935593973,
+        "unit": "美元/桶",
+        "quote_time": "2026-12-09 14:14:33"
+      },
+      {
+        "name": "布伦特原油",
+        "price": 90.52,
+        "change_pct": -0.25344352617080457,
+        "unit": "美元/桶",
+        "quote_time": "2026-12-09 14:14:46"
+      }
+    ],
+    "bitcoin": {
+      "name": "比特币",
+      "price": 47563.0,
+      "change_pct": 0.14781105359155985,
+      "unit": "USD",
+      "quote_time": "2026-12-09T14:14:05+08:00"
+    }
+  },
+  "etfs": [
+    {
+      "code": "510300",
+      "name": "沪深300ETF华泰柏瑞",
+      "shares": 59453587700,
+      "date": "2026-12-08",
+      "change": -217800000
+    },
+    {
+      "code": "510310",
+      "name": "易方达沪深300ETF",
+      "shares": 33594944000,
+      "date": "2026-12-08",
+      "change": -157500000
+    },
+    {
+      "code": "510330",
+      "name": "华夏沪深300ETF",
+      "shares": 23474949800,
+      "date": "2026-12-08",
+      "change": 14400000
+    },
+    {
+      "code": "159919",
+      "name": "嘉实沪深300ETF",
+      "shares": 21306816676,
+      "date": "2026-12-08",
+      "change": -23400000
+    },
+    {
+      "code": "510050",
+      "name": "华夏上证50ETF",
+      "shares": 24921666800,
+      "date": "2026-12-08",
+      "change": -291600000
+    },
+    {
+      "code": "510180",
+      "name": "华安上证180ETF",
+      "shares": 4462557700,
+      "date": "2026-12-08",
+      "change": 1500000
+    },
+    {
+      "code": "510500",
+      "name": "南方中证500ETF",
+      "shares": 14578168600,
+      "date": "2026-12-08",
+      "change": 106400000
+    },
+    {
+      "code": "512500",
+      "name": "华夏中证500ETF",
+      "shares": 2052008800,
+      "date": "2026-12-08",
+      "change": 14400000
+    },
+    {
+      "code": "512100",
+      "name": "南方中证1000ETF",
+      "shares": 34061217600,
+      "date": "2026-12-08",
+      "change": 902000000
+    },
+    {
+      "code": "159915",
+      "name": "易方达创业板ETF",
+      "shares": 59938454936,
+      "date": "2026-12-08",
+      "change": -51000000
+    },
+    {
+      "code": "588080",
+      "name": "易方达科创50ETF",
+      "shares": 58732628100,
+      "date": "2026-12-08",
+      "change": 1275000000
+    }
+  ],
+  "huijin_waterline": {
+    "target_date": "2026-12-08",
+    "rows": [
+      {
+        "code": "510300",
+        "name": "沪深300ETF华泰柏瑞",
+        "baseline_date": "2025-12-31",
+        "baseline_named_shares": 73513073833,
+        "baseline_total_shares": 88829587690,
+        "holders": [
+          35654598859,
+          37858474974,
+          null
+        ],
+        "observed_date": "2026-12-08",
+        "observed_shares": 59453587700,
+        "daily_change_shares": -217800000,
+        "estimate_date": "2026-12-08",
+        "estimated_shares": 50539673835.0,
+        "adjusted_baseline_shares": 73513073833.0,
+        "waterline_pct": 68.74923221114548,
+        "status": null
+      },
+      {
+        "code": "510310",
+        "name": "易方达沪深300ETF",
+        "baseline_date": "2025-12-31",
+        "baseline_named_shares": 56148085600,
+        "baseline_total_shares": 65853644000,
+        "holders": [
+          27355388800,
+          28538696700,
+          254000100
+        ],
+        "observed_date": "2026-12-08",
+        "observed_shares": 33594944000,
+        "daily_change_shares": -157500000,
+        "estimate_date": "2026-12-08",
+        "estimated_shares": 27904015600.0,
+        "adjusted_baseline_shares": 56148085600.0,
+        "waterline_pct": 49.697180770843595,
+        "status": null
+      },
+      {
+        "code": "510330",
+        "name": "华夏沪深300ETF",
+        "baseline_date": "2025-12-31",
+        "baseline_named_shares": 42028022300,
+        "baseline_total_shares": 47424849800,
+        "holders": [
+          20937230600,
+          21090791700,
+          null
+        ],
+        "observed_date": "2026-12-08",
+        "observed_shares": 23474949800,
+        "daily_change_shares": 14400000,
+        "estimate_date": "2026-12-08",
+        "estimated_shares": 23412062300.0,
+        "adjusted_baseline_shares": 42028022300.0,
+        "waterline_pct": 55.70583867326063,
+        "status": null
+      },
+      {
+        "code": "159919",
+        "name": "嘉实沪深300ETF",
+        "baseline_date": "2025-12-31",
+        "baseline_named_shares": 35498495000,
+        "baseline_total_shares": 40818816676,
+        "holders": [
+          19543686900,
+          15954808100,
+          null
+        ],
+        "observed_date": "2026-12-08",
+        "observed_shares": 21306816676,
+        "daily_change_shares": -23400000,
+        "estimate_date": "2026-12-08",
+        "estimated_shares": 18529687698.752304,
+        "adjusted_baseline_shares": 35498495000.0,
+        "waterline_pct": 52.198516299782014,
+        "status": null
+      },
+      {
+        "code": "510050",
+        "name": "华夏上证50ETF",
+        "baseline_date": "2025-12-31",
+        "baseline_named_shares": 48759031800,
+        "baseline_total_shares": 56664666800,
+        "holders": [
+          28791513900,
+          19967517900,
+          null
+        ],
+        "observed_date": "2026-12-08",
+        "observed_shares": 24921666800,
+        "daily_change_shares": -291600000,
+        "estimate_date": "2026-12-08",
+        "estimated_shares": 24025141800.0,
+        "adjusted_baseline_shares": 48759031800.0,
+        "waterline_pct": 49.273213419303374,
+        "status": null
+      },
+      {
+        "code": "510180",
+        "name": "华安上证180ETF",
+        "baseline_date": "2025-12-31",
+        "baseline_named_shares": 5231571000,
+        "baseline_total_shares": 5691057700,
+        "holders": [
+          5231571000,
+          null,
+          null
+        ],
+        "observed_date": "2026-12-08",
+        "observed_shares": 4462557700,
+        "daily_change_shares": 1500000,
+        "estimate_date": "2026-12-08",
+        "estimated_shares": 4102258082.7368345,
+        "adjusted_baseline_shares": 5231571000.0,
+        "waterline_pct": 78.41350299435551,
+        "status": null
+      },
+      {
+        "code": "510500",
+        "name": "南方中证500ETF",
+        "baseline_date": "2025-12-31",
+        "baseline_named_shares": 14407159700,
+        "baseline_total_shares": 19064568600,
+        "holders": [
+          8235101600,
+          5981977500,
+          190080600
+        ],
+        "observed_date": "2026-12-08",
+        "observed_shares": 14578168600,
+        "daily_change_shares": 106400000,
+        "estimate_date": "2026-12-08",
+        "estimated_shares": 13792679700.0,
+        "adjusted_baseline_shares": 14407159700.0,
+        "waterline_pct": 95.73489839222091,
+        "status": null
+      },
+      {
+        "code": "512500",
+        "name": "华夏中证500ETF",
+        "baseline_date": "2025-12-31",
+        "baseline_named_shares": 2853885600,
+        "baseline_total_shares": 4340008800,
+        "holders": [
+          2050885600,
+          null,
+          803000000
+        ],
+        "observed_date": "2026-12-08",
+        "observed_shares": 2052008800,
+        "daily_change_shares": 14400000,
+        "estimate_date": "2026-12-08",
+        "estimated_shares": 1927005600.0,
+        "adjusted_baseline_shares": 2853885600.0,
+        "waterline_pct": 67.52217397922327,
+        "status": null
+      },
+      {
+        "code": "512100",
+        "name": "南方中证1000ETF",
+        "baseline_date": "2025-12-31",
+        "baseline_named_shares": 22168879100,
+        "baseline_total_shares": 25651217600,
+        "holders": [
+          8956692300,
+          13212186800,
+          null
+        ],
+        "observed_date": "2026-12-08",
+        "observed_shares": 34061217600,
+        "daily_change_shares": 902000000,
+        "estimate_date": "2026-12-08",
+        "estimated_shares": 31501879100.0,
+        "adjusted_baseline_shares": 22168879100.0,
+        "waterline_pct": 142.09955748281382,
+        "status": null
+      },
+      {
+        "code": "159915",
+        "name": "易方达创业板ETF",
+        "baseline_date": "2025-12-31",
+        "baseline_named_shares": 17019784200,
+        "baseline_total_shares": 31502454936,
+        "holders": [
+          11362962900,
+          5656821300,
+          null
+        ],
+        "observed_date": "2026-12-08",
+        "observed_shares": 59938454936,
+        "daily_change_shares": -51000000,
+        "estimate_date": "2026-12-08",
+        "estimated_shares": 45853884200.0,
+        "adjusted_baseline_shares": 17019784200.0,
+        "waterline_pct": 269.4151915275165,
+        "status": null
+      },
+      {
+        "code": "588080",
+        "name": "易方达科创50ETF",
+        "baseline_date": "2025-12-31",
+        "baseline_named_shares": 21606708400,
+        "baseline_total_shares": 51511628100,
+        "holders": [
+          11806564600,
+          9800143800,
+          null
+        ],
+        "observed_date": "2026-12-08",
+        "observed_shares": 58732628100,
+        "daily_change_shares": 1275000000,
+        "estimate_date": "2026-12-08",
+        "estimated_shares": 28464708399.3,
+        "adjusted_baseline_shares": 21606708400.0,
+        "waterline_pct": 131.74014233144368,
+        "status": null
+      }
+    ]
+  },
+  "huijin_trends": [
+    {
+      "date": "2025-12-31",
+      "fund_shares": 437352500702,
+      "estimated_shares": 339234696533,
+      "sse_close": 3968.84
+    },
+    {
+      "date": "2026-01-05",
+      "fund_shares": 438415200712,
+      "estimated_shares": 339447236535.0,
+      "sse_close": 4023.42
+    },
+    {
+      "date": "2026-01-06",
+      "fund_shares": 439329900712,
+      "estimated_shares": 339630176535.0,
+      "sse_close": 4083.67
+    },
+    {
+      "date": "2026-01-07",
+      "fund_shares": 437662100712,
+      "estimated_shares": 339296616535.0,
+      "sse_close": 4085.77
+    },
+    {
+      "date": "2026-01-08",
+      "fund_shares": 437575800712,
+      "estimated_shares": 339279356535.0,
+      "sse_close": 4082.98
+    },
+    {
+      "date": "2026-01-09",
+      "fund_shares": 438472500712,
+      "estimated_shares": 339870296535.0,
+      "sse_close": 4120.43
+    },
+    {
+      "date": "2026-01-12",
+      "fund_shares": 437101200712,
+      "estimated_shares": 339157136535.0,
+      "sse_close": 4165.29
+    },
+    {
+      "date": "2026-01-13",
+      "fund_shares": 436087700712,
+      "estimated_shares": 338954436535.0,
+      "sse_close": 4138.76
+    },
+    {
+      "date": "2026-01-14",
+      "fund_shares": 432992200712,
+      "estimated_shares": 336482506535.0,
+      "sse_close": 4126.09
+    },
+    {
+      "date": "2026-01-15",
+      "fund_shares": 412159800712,
+      "estimated_shares": 317938866535.0,
+      "sse_close": 4112.6
+    },
+    {
+      "date": "2026-01-16",
+      "fund_shares": 385111400712,
+      "estimated_shares": 293594396535.0,
+      "sse_close": 4101.91
+    },
+    {
+      "date": "2026-01-19",
+      "fund_shares": 372291200712,
+      "estimated_shares": 282303946535.0,
+      "sse_close": 4114.0
+    },
+    {
+      "date": "2026-01-20",
+      "fund_shares": 358383100712,
+      "estimated_shares": 269779096535.0,
+      "sse_close": 4113.65
+    },
+    {
+      "date": "2026-01-21",
+      "fund_shares": 336211600712,
+      "estimated_shares": 249875496535.0,
+      "sse_close": 4116.94
+    },
+    {
+      "date": "2026-01-22",
+      "fund_shares": 322266200712,
+      "estimated_shares": 237322956535.0,
+      "sse_close": 4122.58
+    },
+    {
+      "date": "2026-01-23",
+      "fund_shares": 304581600712,
+      "estimated_shares": 221114426535.0,
+      "sse_close": 4136.16
+    },
+    {
+      "date": "2026-01-26",
+      "fund_shares": 281693400712,
+      "estimated_shares": 200522746535.0,
+      "sse_close": 4132.61
+    },
+    {
+      "date": "2026-01-27",
+      "fund_shares": 270384900712,
+      "estimated_shares": 190486426535.0,
+      "sse_close": 4139.9
+    },
+    {
+      "date": "2026-01-28",
+      "fund_shares": 240966600712,
+      "estimated_shares": 163907056535.0,
+      "sse_close": 4151.24
+    },
+    {
+      "date": "2026-01-29",
+      "fund_shares": 230565600712,
+      "estimated_shares": 154740756535.0,
+      "sse_close": 4157.98
+    },
+    {
+      "date": "2026-01-30",
+      "fund_shares": 227332300712,
+      "estimated_shares": 152797696535.0,
+      "sse_close": 4117.95
+    },
+    {
+      "date": "2026-02-02",
+      "fund_shares": 223562100712,
+      "estimated_shares": 150204896535.0,
+      "sse_close": 4015.75
+    },
+    {
+      "date": "2026-02-03",
+      "fund_shares": 224950900712,
+      "estimated_shares": 150482656535.0,
+      "sse_close": 4067.74
+    },
+    {
+      "date": "2026-02-04",
+      "fund_shares": 223560300712,
+      "estimated_shares": 149815196535.0,
+      "sse_close": 4102.2
+    },
+    {
+      "date": "2026-02-05",
+      "fund_shares": 223681100712,
+      "estimated_shares": 149839356535.0,
+      "sse_close": 4075.92
+    },
+    {
+      "date": "2026-02-06",
+      "fund_shares": 224498000712,
+      "estimated_shares": 150002736535.0,
+      "sse_close": 4065.58
+    },
+    {
+      "date": "2026-02-09",
+      "fund_shares": 224516300712,
+      "estimated_shares": 150006396535.0,
+      "sse_close": 4123.09
+    },
+    {
+      "date": "2026-02-10",
+      "fund_shares": 223381000712,
+      "estimated_shares": 149779336535.0,
+      "sse_close": 4128.37
+    },
+    {
+      "date": "2026-02-11",
+      "fund_shares": 223541500712,
+      "estimated_shares": 149811436535.0,
+      "sse_close": 4131.98
+    },
+    {
+      "date": "2026-02-12",
+      "fund_shares": 223353900712,
+      "estimated_shares": 149773916535.0,
+      "sse_close": 4134.02
+    },
+    {
+      "date": "2026-02-13",
+      "fund_shares": 220040300712,
+      "estimated_shares": 147587996535.0,
+      "sse_close": 4082.07
+    },
+    {
+      "date": "2026-02-24",
+      "fund_shares": 219368000712,
+      "estimated_shares": 147453536535.0,
+      "sse_close": 4117.41
+    },
+    {
+      "date": "2026-02-25",
+      "fund_shares": 218998600712,
+      "estimated_shares": 147025456535.0,
+      "sse_close": 4147.23
+    },
+    {
+      "date": "2026-02-26",
+      "fund_shares": 216435900712,
+      "estimated_shares": 145394596535.0,
+      "sse_close": 4146.63
+    },
+    {
+      "date": "2026-02-27",
+      "fund_shares": 215807500712,
+      "estimated_shares": 145268916535.0,
+      "sse_close": 4162.88
+    },
+    {
+      "date": "2026-03-02",
+      "fund_shares": 211900700712,
+      "estimated_shares": 142448596535.0,
+      "sse_close": 4182.59
+    },
+    {
+      "date": "2026-03-03",
+      "fund_shares": 211366400712,
+      "estimated_shares": 142341736535.0,
+      "sse_close": 4122.68
+    },
+    {
+      "date": "2026-03-04",
+      "fund_shares": 212666200712,
+      "estimated_shares": 142601696535.0,
+      "sse_close": 4082.47
+    },
+    {
+      "date": "2026-03-05",
+      "fund_shares": 209965300712,
+      "estimated_shares": 141192116535.0,
+      "sse_close": 4108.57
+    },
+    {
+      "date": "2026-03-06",
+      "fund_shares": 210327600712,
+      "estimated_shares": 141264576535.0,
+      "sse_close": 4124.19
+    },
+    {
+      "date": "2026-03-09",
+      "fund_shares": 210041700712,
+      "estimated_shares": 141207396535.0,
+      "sse_close": 4096.6
+    },
+    {
+      "date": "2026-03-10",
+      "fund_shares": 209337600712,
+      "estimated_shares": 140561176535.0,
+      "sse_close": 4123.14
+    },
+    {
+      "date": "2026-03-11",
+      "fund_shares": 207549900712,
+      "estimated_shares": 140203636535.0,
+      "sse_close": 4133.43
+    },
+    {
+      "date": "2026-03-12",
+      "fund_shares": 206727600712,
+      "estimated_shares": 140039176535.0,
+      "sse_close": 4129.1
+    },
+    {
+      "date": "2026-03-13",
+      "fund_shares": 207073200712,
+      "estimated_shares": 140108296535.0,
+      "sse_close": 4095.45
+    },
+    {
+      "date": "2026-03-16",
+      "fund_shares": 207805900712,
+      "estimated_shares": 140254836535.0,
+      "sse_close": 4084.79
+    },
+    {
+      "date": "2026-03-17",
+      "fund_shares": 208323100712,
+      "estimated_shares": 140358276535.0,
+      "sse_close": 4049.91
+    },
+    {
+      "date": "2026-03-18",
+      "fund_shares": 208284100712,
+      "estimated_shares": 140350476535.0,
+      "sse_close": 4062.98
+    },
+    {
+      "date": "2026-03-19",
+      "fund_shares": 208903800712,
+      "estimated_shares": 140474416535.0,
+      "sse_close": 4006.55
+    },
+    {
+      "date": "2026-03-20",
+      "fund_shares": 209682300712,
+      "estimated_shares": 140501946535.0,
+      "sse_close": 3957.05
+    },
+    {
+      "date": "2026-03-23",
+      "fund_shares": 212546100712,
+      "estimated_shares": 142040496535.0,
+      "sse_close": 3813.28
+    },
+    {
+      "date": "2026-03-24",
+      "fund_shares": 212943800712,
+      "estimated_shares": 142120036535.0,
+      "sse_close": 3881.28
+    },
+    {
+      "date": "2026-03-25",
+      "fund_shares": 210618700712,
+      "estimated_shares": 141125186535.0,
+      "sse_close": 3931.84
+    },
+    {
+      "date": "2026-03-26",
+      "fund_shares": 210583500712,
+      "estimated_shares": 141118146535.0,
+      "sse_close": 3889.08
+    },
+    {
+      "date": "2026-03-27",
+      "fund_shares": 210755500712,
+      "estimated_shares": 141152546535.0,
+      "sse_close": 3913.72
+    },
+    {
+      "date": "2026-03-30",
+      "fund_shares": 210032000712,
+      "estimated_shares": 141007846535.0,
+      "sse_close": 3923.29
+    },
+    {
+      "date": "2026-03-31",
+      "fund_shares": 209873900712,
+      "estimated_shares": 140976226535.0,
+      "sse_close": 3891.86
+    },
+    {
+      "date": "2026-04-01",
+      "fund_shares": 209503700712,
+      "estimated_shares": 140902186535.0,
+      "sse_close": 3948.55
+    },
+    {
+      "date": "2026-04-02",
+      "fund_shares": 208847100712,
+      "estimated_shares": 140770866535.0,
+      "sse_close": 3919.29
+    },
+    {
+      "date": "2026-04-03",
+      "fund_shares": 209461200712,
+      "estimated_shares": 140893686535.0,
+      "sse_close": 3880.1
+    },
+    {
+      "date": "2026-04-07",
+      "fund_shares": 209868400712,
+      "estimated_shares": 140975126535.0,
+      "sse_close": 3890.16
+    },
+    {
+      "date": "2026-04-08",
+      "fund_shares": 211285900712,
+      "estimated_shares": 142581346535.0,
+      "sse_close": 3995.0
+    },
+    {
+      "date": "2026-04-09",
+      "fund_shares": 209416200712,
+      "estimated_shares": 141759406535.0,
+      "sse_close": 3966.17
+    },
+    {
+      "date": "2026-04-10",
+      "fund_shares": 207523300712,
+      "estimated_shares": 140900136535.0,
+      "sse_close": 3986.22
+    },
+    {
+      "date": "2026-04-13",
+      "fund_shares": 206258900712,
+      "estimated_shares": 140647256535.0,
+      "sse_close": 3988.56
+    },
+    {
+      "date": "2026-04-14",
+      "fund_shares": 205643200712,
+      "estimated_shares": 140524116535.0,
+      "sse_close": 4026.63
+    },
+    {
+      "date": "2026-04-15",
+      "fund_shares": 205411000712,
+      "estimated_shares": 140477676535.0,
+      "sse_close": 4027.21
+    },
+    {
+      "date": "2026-04-16",
+      "fund_shares": 204920200712,
+      "estimated_shares": 140379516535.0,
+      "sse_close": 4055.55
+    },
+    {
+      "date": "2026-04-17",
+      "fund_shares": 203628700712,
+      "estimated_shares": 139715916535.0,
+      "sse_close": 4051.43
+    },
+    {
+      "date": "2026-04-20",
+      "fund_shares": 201674100712,
+      "estimated_shares": 139324996535.0,
+      "sse_close": 4082.13
+    },
+    {
+      "date": "2026-04-21",
+      "fund_shares": 199747700712,
+      "estimated_shares": 138939716535.0,
+      "sse_close": 4085.08
+    },
+    {
+      "date": "2026-04-22",
+      "fund_shares": 197049100712,
+      "estimated_shares": 137478446535.0,
+      "sse_close": 4106.26
+    },
+    {
+      "date": "2026-04-23",
+      "fund_shares": 194046000712,
+      "estimated_shares": 135741936535.0,
+      "sse_close": 4093.25
+    },
+    {
+      "date": "2026-04-24",
+      "fund_shares": 192744500712,
+      "estimated_shares": 135481636535.0,
+      "sse_close": 4079.9
+    },
+    {
+      "date": "2026-04-27",
+      "fund_shares": 189643700712,
+      "estimated_shares": 133140596535.0,
+      "sse_close": 4086.34
+    },
+    {
+      "date": "2026-04-28",
+      "fund_shares": 186589400712,
+      "estimated_shares": 131567096535.0,
+      "sse_close": 4078.64
+    },
+    {
+      "date": "2026-04-29",
+      "fund_shares": 184698300712,
+      "estimated_shares": 130662826535.0,
+      "sse_close": 4107.51
+    },
+    {
+      "date": "2026-04-30",
+      "fund_shares": 178107400712,
+      "estimated_shares": 136462591952.18399,
+      "sse_close": 4112.16
+    },
+    {
+      "date": "2026-05-06",
+      "fund_shares": 174718800712,
+      "estimated_shares": 134903605654.41415,
+      "sse_close": 4160.17
+    },
+    {
+      "date": "2026-05-07",
+      "fund_shares": 169346200712,
+      "estimated_shares": 131246848451.15073,
+      "sse_close": 4180.09
+    },
+    {
+      "date": "2026-05-08",
+      "fund_shares": 164700000712,
+      "estimated_shares": 127232055974.76268,
+      "sse_close": 4179.95
+    },
+    {
+      "date": "2026-05-11",
+      "fund_shares": 158803700712,
+      "estimated_shares": 122892639841.40549,
+      "sse_close": 4225.02
+    },
+    {
+      "date": "2026-05-12",
+      "fund_shares": 155364600712,
+      "estimated_shares": 117730661041.5372,
+      "sse_close": 4214.49
+    },
+    {
+      "date": "2026-05-13",
+      "fund_shares": 153231200712,
+      "estimated_shares": 114545250004.41148,
+      "sse_close": 4242.57
+    },
+    {
+      "date": "2026-05-14",
+      "fund_shares": 150729100712,
+      "estimated_shares": 112881084376.81084,
+      "sse_close": 4177.92
+    },
+    {
+      "date": "2026-05-15",
+      "fund_shares": 150679200712,
+      "estimated_shares": 112993485791.79105,
+      "sse_close": 4135.39
+    },
+    {
+      "date": "2026-05-18",
+      "fund_shares": 150217500712,
+      "estimated_shares": 114610520446.74194,
+      "sse_close": 4131.53
+    },
+    {
+      "date": "2026-05-19",
+      "fund_shares": 147103400712,
+      "estimated_shares": 110900184386.35378,
+      "sse_close": 4169.54
+    },
+    {
+      "date": "2026-05-20",
+      "fund_shares": 143787100712,
+      "estimated_shares": 106670296365.59792,
+      "sse_close": 4162.18
+    },
+    {
+      "date": "2026-05-21",
+      "fund_shares": 141803800712,
+      "estimated_shares": 105417292004.56477,
+      "sse_close": 4077.28
+    },
+    {
+      "date": "2026-05-22",
+      "fund_shares": 139817300712,
+      "estimated_shares": 104132763762.19942,
+      "sse_close": 4112.9
+    },
+    {
+      "date": "2026-05-25",
+      "fund_shares": 132730200712,
+      "estimated_shares": 98595466318.80894,
+      "sse_close": 4152.57
+    },
+    {
+      "date": "2026-05-26",
+      "fund_shares": 130707300712,
+      "estimated_shares": 96847074152.32417,
+      "sse_close": 4145.37
+    },
+    {
+      "date": "2026-05-27",
+      "fund_shares": 129034500712,
+      "estimated_shares": 95780858157.01433,
+      "sse_close": 4093.73
+    },
+    {
+      "date": "2026-05-28",
+      "fund_shares": 128815500712,
+      "estimated_shares": 95655401930.82248,
+      "sse_close": 4098.64
+    },
+    {
+      "date": "2026-05-29",
+      "fund_shares": 129570600712,
+      "estimated_shares": 96159643842.66505,
+      "sse_close": 4068.57
+    },
+    {
+      "date": "2026-06-01",
+      "fund_shares": 131785200712,
+      "estimated_shares": 97647910605.10025,
+      "sse_close": 4057.74
+    },
+    {
+      "date": "2026-06-02",
+      "fund_shares": 131750400712,
+      "estimated_shares": 97756865041.57567,
+      "sse_close": 4075.1
+    },
+    {
+      "date": "2026-06-03",
+      "fund_shares": 129582400712,
+      "estimated_shares": 96345226820.32889,
+      "sse_close": 4083.97
+    },
+    {
+      "date": "2026-06-04",
+      "fund_shares": 128604100712,
+      "estimated_shares": 95664339339.03297,
+      "sse_close": 4057.78
+    },
+    {
+      "date": "2026-06-05",
+      "fund_shares": 128823400712,
+      "estimated_shares": 95583393960.1236,
+      "sse_close": 4027.74
+    },
+    {
+      "date": "2026-06-08",
+      "fund_shares": 131997600712,
+      "estimated_shares": 97839341914.69116,
+      "sse_close": 3959.34
+    },
+    {
+      "date": "2026-06-09",
+      "fund_shares": 129492100712,
+      "estimated_shares": 96261697331.50015,
+      "sse_close": 4010.03
+    },
+    {
+      "date": "2026-06-10",
+      "fund_shares": 129512700712,
+      "estimated_shares": 96117503906.00966,
+      "sse_close": 3993.23
+    },
+    {
+      "date": "2026-06-11",
+      "fund_shares": 130347000712,
+      "estimated_shares": 96586593645.61145,
+      "sse_close": 3987.01
+    },
+    {
+      "date": "2026-06-12",
+      "fund_shares": 130590800712,
+      "estimated_shares": 96914850969.75119,
+      "sse_close": 4031.51
+    },
+    {
+      "date": "2026-06-15",
+      "fund_shares": 128810200712,
+      "estimated_shares": 95503678707.68524,
+      "sse_close": 4096.47
+    },
+    {
+      "date": "2026-06-16",
+      "fund_shares": 126224600712,
+      "estimated_shares": 93609305172.66156,
+      "sse_close": 4091.89
+    },
+    {
+      "date": "2026-06-17",
+      "fund_shares": 122955400712,
+      "estimated_shares": 90653076321.20654,
+      "sse_close": 4108.08
+    },
+    {
+      "date": "2026-06-18",
+      "fund_shares": 120600000712,
+      "estimated_shares": 88748593716.31644,
+      "sse_close": 4090.48
+    },
+    {
+      "date": "2026-06-22",
+      "fund_shares": 119160000712,
+      "estimated_shares": 87521278370.13368,
+      "sse_close": 4163.1
+    },
+    {
+      "date": "2026-06-23",
+      "fund_shares": 114404600712,
+      "estimated_shares": 83435739792.65105,
+      "sse_close": 4106.25
+    },
+    {
+      "date": "2026-06-24",
+      "fund_shares": 108058800712,
+      "estimated_shares": 78048512813.44405,
+      "sse_close": 4110.81
+    },
+    {
+      "date": "2026-06-25",
+      "fund_shares": 100624900712,
+      "estimated_shares": 69500051031.52927,
+      "sse_close": 4120.28
+    },
+    {
+      "date": "2026-06-26",
+      "fund_shares": 100449900712,
+      "estimated_shares": 69404518418.19495,
+      "sse_close": 4027.26
+    },
+    {
+      "date": "2026-06-29",
+      "fund_shares": 97918200712,
+      "estimated_shares": 67254010826.708885,
+      "sse_close": 4073.9
+    },
+    {
+      "date": "2026-06-30",
+      "fund_shares": 94104600712,
+      "estimated_shares": 64019326214.57956,
+      "sse_close": 4094.4
+    },
+    {
+      "date": "2026-07-01",
+      "fund_shares": 92888400712,
+      "estimated_shares": 62962512648.20031,
+      "sse_close": 4112.45
+    },
+    {
+      "date": "2026-07-02",
+      "fund_shares": 94391600712,
+      "estimated_shares": 63406754306.54698,
+      "sse_close": 4028.9
+    },
+    {
+      "date": "2026-07-03",
+      "fund_shares": 90402100712,
+      "estimated_shares": 59892036389.841995,
+      "sse_close": 4043.64
+    },
+    {
+      "date": "2026-07-06",
+      "fund_shares": 90682200712,
+      "estimated_shares": 60129408642.9716,
+      "sse_close": 4041.24
+    },
+    {
+      "date": "2026-07-07",
+      "fund_shares": 92435600712,
+      "estimated_shares": 61112840732.3318,
+      "sse_close": 3990.24
+    },
+    {
+      "date": "2026-07-08",
+      "fund_shares": 94146500712,
+      "estimated_shares": 62255962923.388985,
+      "sse_close": 3970.88
+    },
+    {
+      "date": "2026-07-09",
+      "fund_shares": 94491200712,
+      "estimated_shares": 63217353809.68084,
+      "sse_close": 4036.59
+    },
+    {
+      "date": "2026-07-10",
+      "fund_shares": 93768800712,
+      "estimated_shares": 61826985618.66617,
+      "sse_close": 3996.16
+    },
+    {
+      "date": "2026-07-13",
+      "fund_shares": 99084600712,
+      "estimated_shares": 67294242138.53472,
+      "sse_close": 3913.79
+    },
+    {
+      "date": "2026-07-14",
+      "fund_shares": 100895500712,
+      "estimated_shares": 68399945880.49984,
+      "sse_close": 3967.13
+    },
+    {
+      "date": "2026-07-15",
+      "fund_shares": 101509100712,
+      "estimated_shares": 68911381376.00488,
+      "sse_close": 3955.58
+    },
+    {
+      "date": "2026-07-16",
+      "fund_shares": 106394400712,
+      "estimated_shares": 72960321329.39926,
+      "sse_close": 3882.41
+    },
+    {
+      "date": "2026-07-17",
+      "fund_shares": 114032500712,
+      "estimated_shares": 80810006066.83809,
+      "sse_close": 3764.15
+    },
+    {
+      "date": "2026-07-20",
+      "fund_shares": 121838500712,
+      "estimated_shares": 87693526662.9244,
+      "sse_close": 3796.28
+    },
+    {
+      "date": "2026-07-21",
+      "fund_shares": 120442200712,
+      "estimated_shares": 86317267576.71649,
+      "sse_close": 3864.37
+    },
+    {
+      "date": "2026-07-22",
+      "fund_shares": 117179600712,
+      "estimated_shares": 83541913122.59627,
+      "sse_close": 3867.03
+    },
+    {
+      "date": "2026-07-23",
+      "fund_shares": 117812200712,
+      "estimated_shares": 84026182459.23555,
+      "sse_close": 3876.78
+    },
+    {
+      "date": "2026-07-24",
+      "fund_shares": 117629700712,
+      "estimated_shares": 83790940798.66553,
+      "sse_close": 3814.2
+    },
+    {
+      "date": "2026-07-27",
+      "fund_shares": 120248300712,
+      "estimated_shares": 85918867762.20071,
+      "sse_close": 3858.25
+    },
+    {
+      "date": "2026-07-28",
+      "fund_shares": 122531900712,
+      "estimated_shares": 86429129481.40578,
+      "sse_close": 3813.31
+    },
+    {
+      "date": "2026-07-29",
+      "fund_shares": 127535600712,
+      "estimated_shares": 82531075721.42996,
+      "sse_close": 3828.47
+    },
+    {
+      "date": "2026-07-30",
+      "fund_shares": 131004800712,
+      "estimated_shares": 85588751922.79271,
+      "sse_close": 3804.69
+    },
+    {
+      "date": "2026-07-31",
+      "fund_shares": 129305100712,
+      "estimated_shares": 83860151115.4328,
+      "sse_close": 3832.26
+    },
+    {
+      "date": "2026-08-03",
+      "fund_shares": 131883100712,
+      "estimated_shares": 85758668962.84158,
+      "sse_close": 3809.66
+    },
+    {
+      "date": "2026-08-04",
+      "fund_shares": 130391100712,
+      "estimated_shares": 84674493080.25526,
+      "sse_close": 3822.28
+    },
+    {
+      "date": "2026-08-05",
+      "fund_shares": 127548500712,
+      "estimated_shares": 82894916854.74277,
+      "sse_close": 3878.43
+    },
+    {
+      "date": "2026-08-06",
+      "fund_shares": 125140400712,
+      "estimated_shares": 81455785340.00726,
+      "sse_close": 3900.35
+    },
+    {
+      "date": "2026-08-07",
+      "fund_shares": 121575600712,
+      "estimated_shares": 78994297420.73366,
+      "sse_close": 3940.04
+    },
+    {
+      "date": "2026-08-10",
+      "fund_shares": 120273300712,
+      "estimated_shares": 77317261948.65147,
+      "sse_close": 3966.59
+    },
+    {
+      "date": "2026-08-11",
+      "fund_shares": 119924200712,
+      "estimated_shares": 76342625707.52563,
+      "sse_close": 3934.09
+    },
+    {
+      "date": "2026-08-12",
+      "fund_shares": 117985100712,
+      "estimated_shares": 74926060379.30708,
+      "sse_close": 3946.68
+    },
+    {
+      "date": "2026-08-13",
+      "fund_shares": 116425800712,
+      "estimated_shares": 74306124040.28717,
+      "sse_close": 3926.96
+    },
+    {
+      "date": "2026-08-14",
+      "fund_shares": 115980700712,
+      "estimated_shares": 74124153129.95422,
+      "sse_close": 3927.18
+    },
+    {
+      "date": "2026-08-17",
+      "fund_shares": 114557100712,
+      "estimated_shares": 73667378697.44775,
+      "sse_close": 3982.65
+    },
+    {
+      "date": "2026-08-18",
+      "fund_shares": 113152800712,
+      "estimated_shares": 71491499205.14748,
+      "sse_close": 3990.3
+    },
+    {
+      "date": "2026-08-19",
+      "fund_shares": 118490400712,
+      "estimated_shares": 77248484197.50082,
+      "sse_close": 3894.42
+    },
+    {
+      "date": "2026-08-20",
+      "fund_shares": 118175000712,
+      "estimated_shares": 75783807425.93045,
+      "sse_close": 3903.72
+    },
+    {
+      "date": "2026-08-21",
+      "fund_shares": 117105700712,
+      "estimated_shares": 75313441634.16194,
+      "sse_close": 3905.2
+    },
+    {
+      "date": "2026-08-24",
+      "fund_shares": 118419800712,
+      "estimated_shares": 76004384679.57635,
+      "sse_close": 3882.01
+    },
+    {
+      "date": "2026-08-25",
+      "fund_shares": 120491500712,
+      "estimated_shares": 78648024403.60693,
+      "sse_close": 3889.44
+    },
+    {
+      "date": "2026-08-26",
+      "fund_shares": 119179200712,
+      "estimated_shares": 77965792860.94127,
+      "sse_close": 3912.52
+    },
+    {
+      "date": "2026-08-27",
+      "fund_shares": 118579600712,
+      "estimated_shares": 77707382747.99696,
+      "sse_close": 3956.57
+    },
+    {
+      "date": "2026-08-28",
+      "fund_shares": 117880200712,
+      "estimated_shares": 77404557174.89667,
+      "sse_close": 3952.18
+    },
+    {
+      "date": "2026-08-31",
+      "fund_shares": 118303300712,
+      "estimated_shares": 77413937914.64915,
+      "sse_close": 3986.3
+    },
+    {
+      "date": "2026-09-01",
+      "fund_shares": 117027600712,
+      "estimated_shares": 76342220864.89085,
+      "sse_close": 3979.89
+    },
+    {
+      "date": "2026-09-02",
+      "fund_shares": 117116300712,
+      "estimated_shares": 74899354847.86957,
+      "sse_close": 3941.39
+    },
+    {
+      "date": "2026-09-03",
+      "fund_shares": 117941400712,
+      "estimated_shares": 75153602175.5755,
+      "sse_close": 3942.09
+    },
+    {
+      "date": "2026-09-04",
+      "fund_shares": 119840000712,
+      "estimated_shares": 77298358013.9586,
+      "sse_close": 3930.12
+    },
+    {
+      "date": "2026-09-07",
+      "fund_shares": 119864700712,
+      "estimated_shares": 76972553659.54382,
+      "sse_close": 3932.7
+    },
+    {
+      "date": "2026-09-08",
+      "fund_shares": 119515900712,
+      "estimated_shares": 76644616411.20491,
+      "sse_close": 3940.55
+    },
+    {
+      "date": "2026-09-09",
+      "fund_shares": 119062300712,
+      "estimated_shares": 76418376394.25815,
+      "sse_close": 3951.51
+    },
+    {
+      "date": "2026-09-10",
+      "fund_shares": 119171400712,
+      "estimated_shares": 76338919687.08961,
+      "sse_close": 3934.4
+    },
+    {
+      "date": "2026-09-11",
+      "fund_shares": 120076400712,
+      "estimated_shares": 77015764411.62053,
+      "sse_close": 3888.11
+    },
+    {
+      "date": "2026-09-14",
+      "fund_shares": 120333100712,
+      "estimated_shares": 76979354356.10744,
+      "sse_close": 3885.33
+    },
+    {
+      "date": "2026-09-15",
+      "fund_shares": 121009000712,
+      "estimated_shares": 77592947511.33145,
+      "sse_close": 3864.28
+    },
+    {
+      "date": "2026-09-16",
+      "fund_shares": 122120400712,
+      "estimated_shares": 78478541242.35289,
+      "sse_close": 3891.6
+    },
+    {
+      "date": "2026-09-17",
+      "fund_shares": 121873600712,
+      "estimated_shares": 78513953976.87648,
+      "sse_close": 3875.6
+    },
+    {
+      "date": "2026-09-18",
+      "fund_shares": 121803900712,
+      "estimated_shares": 78613463141.42545,
+      "sse_close": 3911.87
+    },
+    {
+      "date": "2026-09-21",
+      "fund_shares": 121162500712,
+      "estimated_shares": 78247604837.48503,
+      "sse_close": 3949.91
+    },
+    {
+      "date": "2026-09-22",
+      "fund_shares": 121491400712,
+      "estimated_shares": 78490527597.07866,
+      "sse_close": 3952.13
+    },
+    {
+      "date": "2026-09-23",
+      "fund_shares": 122188200712,
+      "estimated_shares": 78683297337.49464,
+      "sse_close": 3936.52
+    },
+    {
+      "date": "2026-09-24",
+      "fund_shares": 121951400712,
+      "estimated_shares": 78448526601.04779,
+      "sse_close": 3888.37
+    },
+    {
+      "date": "2026-09-28",
+      "fund_shares": 124509500712,
+      "estimated_shares": 80491296838.95097,
+      "sse_close": 3823.62
+    },
+    {
+      "date": "2026-09-29",
+      "fund_shares": 124538100712,
+      "estimated_shares": 80391153272.3996,
+      "sse_close": 3830.45
+    },
+    {
+      "date": "2026-09-30",
+      "fund_shares": 124935800712,
+      "estimated_shares": 80790478613.30574,
+      "sse_close": 3842.19
+    },
+    {
+      "date": "2026-10-08",
+      "fund_shares": 126426900712,
+      "estimated_shares": 82164800089.29318,
+      "sse_close": 3811.9
+    },
+    {
+      "date": "2026-10-09",
+      "fund_shares": 129190800712,
+      "estimated_shares": 84850394797.12093,
+      "sse_close": 3813.79
+    },
+    {
+      "date": "2026-10-12",
+      "fund_shares": 129893500712,
+      "estimated_shares": 85098245205.01309,
+      "sse_close": 3797.24
+    },
+    {
+      "date": "2026-10-13",
+      "fund_shares": 131608700712,
+      "estimated_shares": 86193793503.15303,
+      "sse_close": 3800.86
+    },
+    {
+      "date": "2026-10-14",
+      "fund_shares": 131455600712,
+      "estimated_shares": 85594194288.76762,
+      "sse_close": 3767.23
+    },
+    {
+      "date": "2026-10-15",
+      "fund_shares": 139517300712,
+      "estimated_shares": 92676100434.57126,
+      "sse_close": 3707.48
+    },
+    {
+      "date": "2026-10-16",
+      "fund_shares": 145229800712,
+      "estimated_shares": 97022619531.98941,
+      "sse_close": 3716.28
+    },
+    {
+      "date": "2026-10-19",
+      "fund_shares": 149319700712,
+      "estimated_shares": 100315322029.49619,
+      "sse_close": 3730.92
+    },
+    {
+      "date": "2026-10-20",
+      "fund_shares": 152176800712,
+      "estimated_shares": 102858246972.23372,
+      "sse_close": 3735.37
+    },
+    {
+      "date": "2026-10-21",
+      "fund_shares": 155529500712,
+      "estimated_shares": 105829599694.23616,
+      "sse_close": 3713.03
+    },
+    {
+      "date": "2026-10-22",
+      "fund_shares": 166838300712,
+      "estimated_shares": 115253090601.9474,
+      "sse_close": 3658.03
+    },
+    {
+      "date": "2026-10-23",
+      "fund_shares": 177258900712,
+      "estimated_shares": 125184946354.23174,
+      "sse_close": 3690.48
+    },
+    {
+      "date": "2026-10-26",
+      "fund_shares": 183287100712,
+      "estimated_shares": 130398473589.30193,
+      "sse_close": 3697.52
+    },
+    {
+      "date": "2026-10-27",
+      "fund_shares": 185743300712,
+      "estimated_shares": 131860181880.22638,
+      "sse_close": 3648.3
+    },
+    {
+      "date": "2026-10-28",
+      "fund_shares": 186293900712,
+      "estimated_shares": 132405090198.11104,
+      "sse_close": 3681.47
+    },
+    {
+      "date": "2026-10-29",
+      "fund_shares": 189263000712,
+      "estimated_shares": 134856348723.10558,
+      "sse_close": 3651.43
+    },
+    {
+      "date": "2026-10-30",
+      "fund_shares": 193669100712,
+      "estimated_shares": 138242600625.39835,
+      "sse_close": 3599.02
+    },
+    {
+      "date": "2026-11-02",
+      "fund_shares": 202950900712,
+      "estimated_shares": 146091367788.78635,
+      "sse_close": 3638.03
+    },
+    {
+      "date": "2026-11-03",
+      "fund_shares": 222290600712,
+      "estimated_shares": 163011830563.54605,
+      "sse_close": 3608.1
+    },
+    {
+      "date": "2026-11-04",
+      "fund_shares": 231372500712,
+      "estimated_shares": 173511841761.2524,
+      "sse_close": 3686.17
+    },
+    {
+      "date": "2026-11-05",
+      "fund_shares": 232249600712,
+      "estimated_shares": 171743552435.71017,
+      "sse_close": 3689.91
+    },
+    {
+      "date": "2026-11-06",
+      "fund_shares": 233841600712,
+      "estimated_shares": 174900085443.31488,
+      "sse_close": 3649.18
+    },
+    {
+      "date": "2026-11-09",
+      "fund_shares": 234516200712,
+      "estimated_shares": 177532941743.46814,
+      "sse_close": 3660.79
+    },
+    {
+      "date": "2026-11-10",
+      "fund_shares": 234038900712,
+      "estimated_shares": 174633100097.6161,
+      "sse_close": 3663.72
+    },
+    {
+      "date": "2026-11-11",
+      "fund_shares": 233110200712,
+      "estimated_shares": 176446011839.86478,
+      "sse_close": 3680.64
+    },
+    {
+      "date": "2026-11-12",
+      "fund_shares": 230418700712,
+      "estimated_shares": 172174791759.71045,
+      "sse_close": 3655.83
+    },
+    {
+      "date": "2026-11-13",
+      "fund_shares": 228512400712,
+      "estimated_shares": 168052232566.33896,
+      "sse_close": 3634.35
+    },
+    {
+      "date": "2026-11-16",
+      "fund_shares": 234884500712,
+      "estimated_shares": 173505630751.6456,
+      "sse_close": 3602.57
+    },
+    {
+      "date": "2026-11-17",
+      "fund_shares": 239385900712,
+      "estimated_shares": 179343036206.2021,
+      "sse_close": 3584.58
+    },
+    {
+      "date": "2026-11-18",
+      "fund_shares": 244219800712,
+      "estimated_shares": 183306494353.65988,
+      "sse_close": 3587.83
+    },
+    {
+      "date": "2026-11-19",
+      "fund_shares": 262936400710,
+      "estimated_shares": 202102207308.911,
+      "sse_close": 3577.62
+    },
+    {
+      "date": "2026-11-20",
+      "fund_shares": 291497400709,
+      "estimated_shares": 227644369818.89984,
+      "sse_close": 3533.79
+    },
+    {
+      "date": "2026-11-23",
+      "fund_shares": 295585700709,
+      "estimated_shares": 230074421555.9131,
+      "sse_close": 3538.95
+    },
+    {
+      "date": "2026-11-24",
+      "fund_shares": 294093100709,
+      "estimated_shares": 229458380250.80426,
+      "sse_close": 3548.37
+    },
+    {
+      "date": "2026-11-25",
+      "fund_shares": 308599700709,
+      "estimated_shares": 245099145808.58652,
+      "sse_close": 3476.47
+    },
+    {
+      "date": "2026-11-26",
+      "fund_shares": 313536800709,
+      "estimated_shares": 249266460270.84085,
+      "sse_close": 3476.88
+    },
+    {
+      "date": "2026-11-27",
+      "fund_shares": 322735600709,
+      "estimated_shares": 257358640765.2944,
+      "sse_close": 3606.49
+    },
+    {
+      "date": "2026-11-30",
+      "fund_shares": 319114300712,
+      "estimated_shares": 254334888709.62946,
+      "sse_close": 3674.49
+    },
+    {
+      "date": "2026-12-01",
+      "fund_shares": 321882500712,
+      "estimated_shares": 256440002363.5711,
+      "sse_close": 3653.22
+    },
+    {
+      "date": "2026-12-02",
+      "fund_shares": 322574100712,
+      "estimated_shares": 257792307694.39047,
+      "sse_close": 3667.76
+    },
+    {
+      "date": "2026-12-03",
+      "fund_shares": 322860700712,
+      "estimated_shares": 257316924489.2932,
+      "sse_close": 3664.02
+    },
+    {
+      "date": "2026-12-04",
+      "fund_shares": 331267000712,
+      "estimated_shares": 265188346126.34537,
+      "sse_close": 3618.69
+    },
+    {
+      "date": "2026-12-07",
+      "fund_shares": 335004600712,
+      "estimated_shares": 268229207468.99475,
+      "sse_close": 3600.62
+    },
+    {
+      "date": "2026-12-08",
+      "fund_shares": 336577000712,
+      "estimated_shares": 270052996315.78912,
+      "sse_close": 3639.59
+    }
+  ]
+}

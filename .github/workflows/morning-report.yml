@@ -1,0 +1,100 @@
+name: WeChat morning report
+
+on:
+  schedule:
+    - cron: "0 6 * * 1-5"
+      timezone: "Asia/Shanghai"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: morning-market-report
+  cancel-in-progress: false
+
+jobs:
+  morning-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install dependencies
+        run: uv sync --locked --python 3.12
+
+      - name: Generate WeChat-ready morning HTML
+        run: |
+          uv run --locked market-close --huijin-state data/huijin-holdings-state.json morning
+          html_path=$(find .state/reports -maxdepth 1 -type f -name 'morning-*.html' -size +0c -print -quit)
+          if [[ -z "$html_path" ]]; then
+            echo "::error::Morning report generation did not produce a WeChat HTML file"
+            exit 1
+          fi
+
+      - name: Publish reports and remove reports older than 60 days
+        if: always()
+        run: |
+          mkdir -p reports
+          if compgen -G ".state/reports/morning-*.md" > /dev/null; then
+            cp .state/reports/morning-*.md reports/
+          fi
+          if compgen -G ".state/reports/morning-*.json" > /dev/null; then
+            cp .state/reports/morning-*.json reports/
+          fi
+          if compgen -G ".state/reports/morning-*.html" > /dev/null; then
+            cp .state/reports/morning-*.html reports/
+          fi
+          uv run --locked python - <<'PY'
+          from datetime import datetime, timedelta
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+
+          cutoff = datetime.now(ZoneInfo("Asia/Shanghai")).date() - timedelta(days=60)
+          for path in Path("reports").glob("morning-*"):
+              if path.suffix not in {".md", ".json", ".html"}:
+                  continue
+              try:
+                  report_date = datetime.strptime(
+                      path.stem.removeprefix("morning-"), "%Y-%m-%d"
+                  ).date()
+              except ValueError:
+                  continue
+              if report_date < cutoff:
+                  path.unlink()
+          PY
+
+      - name: Upload generated reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-morning-reports-${{ github.run_id }}
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 60
+
+      - name: Commit retained reports
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add reports
+          if [[ -f data/huijin-holdings-state.json ]]; then
+            git add data/huijin-holdings-state.json
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "Update market morning reports"
+            if ! git push; then
+              git pull --rebase origin "$GITHUB_REF_NAME"
+              git push
+            fi
+          fi
