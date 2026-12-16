@@ -41,7 +41,7 @@ jobs:
             exit 1
           fi
 
-      - name: Publish reports and remove reports older than 60 days
+      - name: Publish reports
         if: always()
         run: |
           mkdir -p reports
@@ -54,25 +54,6 @@ jobs:
           if compgen -G ".state/reports/morning-*.html" > /dev/null; then
             cp .state/reports/morning-*.html reports/
           fi
-          uv run --locked python - <<'PY'
-          from datetime import datetime, timedelta
-          from pathlib import Path
-          from zoneinfo import ZoneInfo
-
-          cutoff = datetime.now(ZoneInfo("Asia/Shanghai")).date() - timedelta(days=60)
-          for path in Path("reports").glob("morning-*"):
-              if path.suffix not in {".md", ".json", ".html"}:
-                  continue
-              try:
-                  report_date = datetime.strptime(
-                      path.stem.removeprefix("morning-"), "%Y-%m-%d"
-                  ).date()
-              except ValueError:
-                  continue
-              if report_date < cutoff:
-                  path.unlink()
-          PY
-
       - name: Upload generated reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -82,17 +63,23 @@ jobs:
           if-no-files-found: warn
           retention-days: 60
 
-      - name: Commit retained reports
+      - name: Commit Huijin checkpoint
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add reports
           if [[ -f data/huijin-holdings-state.json ]]; then
             git add data/huijin-holdings-state.json
           fi
           if ! git diff --cached --quiet; then
-            git commit -m "Update market morning reports"
+            commit_message=$(python3 - <<'PY'
+          import secrets
+          import string
+
+          print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(16)))
+          PY
+            )
+            git commit -m "$commit_message"
             if ! git push; then
               git pull --rebase origin "$GITHUB_REF_NAME"
               git push

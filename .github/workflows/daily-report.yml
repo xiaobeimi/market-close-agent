@@ -51,7 +51,7 @@ jobs:
           PY
           uv run --locked market-close daily
 
-      - name: Publish reports and remove reports older than 60 days
+      - name: Publish reports
         if: always()
         run: |
           mkdir -p reports
@@ -64,25 +64,6 @@ jobs:
           if compgen -G ".state/reports/daily-*.html" > /dev/null; then
             cp .state/reports/daily-*.html reports/
           fi
-          uv run --locked python - <<'PY'
-          from datetime import datetime, timedelta
-          from pathlib import Path
-          from zoneinfo import ZoneInfo
-
-          cutoff = datetime.now(ZoneInfo("Asia/Shanghai")).date() - timedelta(days=60)
-          for path in Path("reports").glob("daily-*"):
-              if path.suffix not in {".md", ".json", ".html"}:
-                  continue
-              try:
-                  report_date = datetime.strptime(
-                      path.stem.removeprefix("daily-"), "%Y-%m-%d"
-                  ).date()
-              except ValueError:
-                  continue
-              if report_date < cutoff:
-                  path.unlink()
-          PY
-
       - name: Upload generated reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -91,14 +72,3 @@ jobs:
           path: reports/
           if-no-files-found: warn
           retention-days: 60
-
-      - name: Commit retained reports
-        if: always()
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add reports
-          if ! git diff --cached --quiet; then
-            git commit -m "Update market close reports"
-            git push
-          fi

@@ -142,7 +142,7 @@ def buffett_report(directory: Path, report: dict[str, Any]) -> list[Path]:
     return [path]
 
 
-def buffett_trend_png(trend: dict[str, Any]) -> bytes:
+def buffett_trend_png(trend: dict[str, Any], *, chinese: bool = False) -> bytes:
     closes = trend.get("sse_closes", {})
     ratios = trend.get("ratios", [])
     if len(closes) < 2 or len(ratios) < 2:
@@ -153,29 +153,61 @@ def buffett_trend_png(trend: dict[str, Any]) -> bytes:
     from matplotlib.figure import Figure
     from matplotlib.ticker import PercentFormatter
 
-    figure = Figure(figsize=(7.2, 3.5), dpi=170, layout="constrained", facecolor="white")
+    figure = Figure(
+        figsize=(7.2, 4.4 if chinese else 3.5),
+        dpi=170,
+        layout="constrained",
+        facecolor="white",
+    )
     axis = figure.subplots()
     right = axis.twinx()
     blue, orange = "#2458a6", "#a14a16"
+    family = None
+    if chinese:
+        from .douyin import chinese_font
+
+        family = chinese_font()
     dates = sorted(closes)
     axis.plot([date.fromisoformat(day) for day in dates], [closes[day] for day in dates],
               color=blue, linewidth=1.3)
     right.plot([date.fromisoformat(row["date"]) for row in ratios],
                [row["percent"] for row in ratios], color=orange,
                linewidth=1.5, marker="o", markersize=2.6)
-    axis.set_ylabel("SSE Composite (points)", color=blue)
-    right.set_ylabel("A-share market cap / GDP", color=orange)
+    axis.set_ylabel(
+        "上证指数（点）" if chinese else "SSE Composite (points)",
+        color=blue, fontfamily=family,
+    )
+    right.set_ylabel(
+        "A股市值 / GDP" if chinese else "A-share market cap / GDP",
+        color=orange, fontfamily=family,
+    )
     right.yaxis.set_major_formatter(PercentFormatter(100, decimals=0))
     axis.tick_params(axis="y", colors=blue)
     right.tick_params(axis="y", colors=orange)
     locator = AutoDateLocator(minticks=4, maxticks=8)
     axis.xaxis.set_major_locator(locator)
-    axis.xaxis.set_major_formatter(ConciseDateFormatter(locator))
+    if chinese:
+        from matplotlib.dates import DateFormatter
+
+        axis.xaxis.set_major_formatter(DateFormatter("%Y-%m"))
+    else:
+        axis.xaxis.set_major_formatter(ConciseDateFormatter(locator))
     axis.set_xlim(date.fromisoformat(dates[0]), date.fromisoformat(dates[-1]))
     axis.grid(axis="y", color="#e2e8f0", linewidth=0.7)
-    axis.set_title("SSE Composite and A-share Buffett Indicator", loc="left")
+    axis.set_title(
+        "上证指数与A股资产证券化率" if chinese
+        else "SSE Composite and A-share Buffett Indicator",
+        loc="left", fontfamily=family,
+    )
     png = io.BytesIO()
-    FigureCanvasAgg(figure).print_png(png)
+    canvas = FigureCanvasAgg(figure)
+    if family:
+        # Tick labels only exist after the first draw with the date locator applied.
+        canvas.draw()
+        for tick_axis in (axis.xaxis, axis.yaxis, right.yaxis):
+            for label in tick_axis.get_ticklabels():
+                label.set_fontfamily(family)
+    canvas.print_png(png)
     return png.getvalue()
 
 

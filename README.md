@@ -12,6 +12,11 @@ uv run --locked market-close daily --watch sh600000 sz000001
 uv run --locked market-close morning
 uv run --locked market-close huijin
 uv run --locked market-close buffett
+uv run --locked market-close market-analysis
+uv run --locked market-close market-analysis --chart copper-oil-csi300
+uv run --locked market-close market-analysis --chart csi1000-pb
+uv run --locked market-close market-analysis --chart hsi-pb
+uv run --locked market-close market-analysis --chart all
 uv run --locked market-close volume --symbol sh600000 --days 10
 uv run --locked market-close volume --days 10
 ```
@@ -19,13 +24,18 @@ uv run --locked market-close volume --days 10
 - Run `daily` on a trading day from 16:00 Asia/Shanghai. The Markdown summary lists market turnover in trillions of yuan, the change from the preceding session, the median return, and closing breadth and limit counts in one sentence. The optional `--watch` list adds stock rows. Re-running for the same date reuses the SQLite snapshot and verified limit counts. Use `--refresh` for an amended close or `--date YYYY-MM-DD` to render a previously saved session.
 - `volume --symbol` fetches dated, unadjusted daily bars. Omit `--symbol` to plot market volume from your saved snapshots. The chart covers the requested number of exchange sessions and marks missing observations. Use `--end YYYY-MM-DD` to change the end date.
 - The state directory defaults to `.state/`. The database sits at `.state/market.sqlite3` and outputs at `.state/reports/`. Open `daily-YYYY-MM-DD.html` in a browser and click **复制正文** to paste the inline-styled article into the WeChat Official Accounts editor. The daily report also writes Markdown and JSON.
-- Each successful `daily` run removes daily reports older than 60 calendar days. Volume charts and their CSVs are retained.
+- Report files are ignored by Git and are not committed to the repository. Each `daily`, `morning`, or `huijin` run removes matching report files older than two calendar days.
 - `morning` writes a global-market report with US indices, commodities, Bitcoin, FTSE China A50, crude oil, and exchange-published share changes for the configured broad-market ETFs.
 - `huijin` writes a WeChat-ready HTML report with **复制正文** and a JSON archive. On a trading day it uses today's shares as soon as both exchanges have published all tracked ETFs. If any are missing, or today is a non-trading day, it selects the previous trading session for the whole sample. Rerunning the command checks for missing publications again. The HTML shows both the report date and the selected share date. Changes compare consecutive trading sessions. Exchange totals do not identify holders, so Huijin holdings are estimates. The JSON also compares fund shares with their 2025 highs.
 
 ### Featured data
 
 - `buffett` writes `.state/reports/buffett-YYYY-MM-DD.html` for the latest completed A-share trading session. The standalone HTML includes the Buffett indicator, its calculation method, the historical chart when available, and the WeChat copy button. For a past session, the current ratio depends on an existing observation or a saved market snapshot.
+- `market-analysis` writes a 1080 × 1920 PNG and a Markdown summary in `.state/reports/`. The chart shows ten years of daily CSI 300 earnings yield minus the ChinaBond 10-year government bond yield on the left axis (percentage points), with the Shanghai Composite close on the right axis (index points). It matches all three series by date and ends at the latest common session. Use `--end YYYY-MM-DD` for an earlier cutoff.
+- `market-analysis --chart copper-oil-csi300` writes a five-year daily comparison of the LME copper cash settlement price divided by continuous Brent crude futures and the CSI 300 close. The ratio uses the right axis and CSI 300 uses the left axis. Only dates present in both commodity series and the CSI 300 series are plotted.
+- `market-analysis --chart csi1000-pb` writes a CSI 1000 overall price-to-book chart and commentary. It uses Legulegu month-end observations and the latest available value for the current month, with horizontal lines at the 20th, 50th and 80th percentiles of the ten-year sample.
+- `market-analysis --chart hsi-pb` plots the Hang Seng Index PB percentile history and reports the latest published PB and its ten-year percentile. The latest reading and the plotted history can have different end dates.
+- `market-analysis --chart all` writes every chart and combines their summaries into one `market-analysis-YYYY-MM-DD.md`, named for the requested cutoff date.
 
 ## Sources and coverage
 
@@ -66,9 +76,9 @@ Upstream references are [AKShare stock quote adapters](https://github.com/akfami
 
 ## Scheduled reports
 
-The GitHub Actions workflow runs at 08:30 UTC on weekdays, which is 16:30 Asia/Shanghai. It generates the daily report, copies Markdown and JSON into `reports/`, removes daily reports older than 60 calendar days, uploads the retained reports as a workflow artifact, and commits changed reports back to `main`.
+The GitHub Actions workflow runs at 08:30 UTC on weekdays, which is 16:30 Asia/Shanghai. It generates the daily report, removes local daily reports older than two calendar days, copies Markdown and JSON into `reports/`, and uploads the generated reports as a workflow artifact. Report files are ignored by Git.
 
-The WeChat morning workflow runs at 06:00 Asia/Shanghai Monday through Friday. It publishes the HTML, Markdown, and JSON reports into `reports/` with the same 60-day retention and commit-back behavior. Open `morning-YYYY-MM-DD.html` in a browser to copy the rendered article into the WeChat Official Accounts editor.
+The WeChat morning workflow runs at 06:00 Asia/Shanghai Monday through Friday. It publishes the HTML, Markdown, and JSON reports into `reports/` and uploads them as a workflow artifact. Open `morning-YYYY-MM-DD.html` in a browser to copy the rendered article into the WeChat Official Accounts editor.
 
 The morning and Huijin reports use named year-end holdings as the baseline. The HTML summary shows daily fund share changes, net creation or redemption, disclosed year-end ownership, and the estimated share count as a percentage of the named year-end holding. Missing sessions pause the affected ETF. Out-of-range estimates use a fallback value when the necessary disclosures are available. The workflow commits the checkpoints to `data/huijin-holdings-state.json`. Local runs seed from that file and save their progress in `.state/` outside report retention.
 

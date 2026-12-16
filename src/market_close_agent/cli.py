@@ -16,13 +16,18 @@ from .huijin import (
     holding_checkpoint,
     load_huijin_state,
 )
+from .market_analysis import (
+    copper_oil_report,
+    csi1000_pb_report,
+    hsi_pb_report,
+    market_analysis_report,
+)
 from .models import DataUnavailable
 from .outputs import (
     buffett_report,
     daily_report,
     huijin_report,
     morning_report,
-    prune_daily_reports,
     prune_reports,
     volume_chart,
     write_bytes,
@@ -111,6 +116,24 @@ def parser() -> argparse.ArgumentParser:
     subcommands.add_parser(
         "buffett", help="write the standalone Buffett indicator feature as HTML"
     )
+    analysis = subcommands.add_parser(
+        "market-analysis", help="write market analysis charts and commentary"
+    )
+    analysis.add_argument(
+        "--chart",
+        choices=(
+            "equity-bond-spread",
+            "copper-oil-csi300",
+            "csi1000-pb",
+            "hsi-pb",
+            "all",
+        ),
+        default="equity-bond-spread",
+        help="choose a report, or 'all' to generate every report",
+    )
+    analysis.add_argument(
+        "--end", type=date.fromisoformat, help="last requested date (default: today in Shanghai)"
+    )
     volume = subcommands.add_parser("volume", help="write a volume chart and CSV")
     volume.add_argument(
         "--symbol", type=parse_symbol, help="omit to use cached market snapshots"
@@ -134,6 +157,31 @@ def main(argv: list[str] | None = None) -> int:
     transport = Requests(store, args.request_interval)
     checkpoint_lock = ExitStack()
     try:
+        directory = args.state_dir / "reports"
+        if args.task == "market-analysis":
+            reports = {
+                "equity-bond-spread": market_analysis_report,
+                "copper-oil-csi300": copper_oil_report,
+                "csi1000-pb": csi1000_pb_report,
+                "hsi-pb": hsi_pb_report,
+            }
+            charts = tuple(reports) if args.chart == "all" else (args.chart,)
+            sections: list[str] | None = [] if args.chart == "all" else None
+            end = args.end or now.date()
+            errors = []
+            for chart in charts:
+                try:
+                    for path in reports[chart](directory, transport, end, sections=sections):
+                        print(path.resolve())
+                except (DataUnavailable, OSError) as error:
+                    errors.append(f"{chart}: {error}")
+            if sections:
+                path = directory / f"market-analysis-{end}.md"
+                write_bytes(path, ("\n\n---\n\n".join(sections) + "\n").encode("utf-8"))
+                print(path.resolve())
+            if errors:
+                raise DataUnavailable("\n".join(errors))
+            return 0
         checkpoint_path = None
         checkpoints = {}
         if args.task in ("morning", "huijin"):
@@ -174,34 +222,27 @@ def main(argv: list[str] | None = None) -> int:
             if args.end is not None:
                 state["day"] = args.end
         result = graph.invoke(state)["result"]
-        directory = args.state_dir / "reports"
         if args.task == "daily":
             LOG.info("Writing daily report files")
             paths = daily_report(directory, result)
-            removed = prune_daily_reports(
-                directory, date.fromisoformat(result["trade_date"])
+            removed = prune_reports(
+                directory, date.fromisoformat(result["report_date"]), ("daily",), 2
             )
-            LOG.info("Daily report files completed; removed %s old files", len(removed))
+            LOG.info("Daily report files completed")
         elif args.task == "morning":
             LOG.info("Writing morning report files")
             paths = morning_report(directory, result)
             removed = prune_reports(
-                directory,
-                date.fromisoformat(result["report_date"]),
-                ("morning",),
+                directory, date.fromisoformat(result["report_date"]), ("morning",), 2
             )
-            LOG.info(
-                "Morning report files completed; removed %s old files", len(removed)
-            )
+            LOG.info("Morning report files completed")
         elif args.task == "huijin":
             LOG.info("Writing Huijin ETF holding estimate report")
             paths = huijin_report(directory, result)
             removed = prune_reports(
-                directory,
-                date.fromisoformat(result["report_date"]),
-                ("huijin",),
+                directory, date.fromisoformat(result["report_date"]), ("huijin",), 2
             )
-            LOG.info("Huijin report completed; removed %s old files", len(removed))
+            LOG.info("Huijin report completed")
         elif args.task == "buffett":
             paths = buffett_report(directory, result)
         else:
@@ -218,6 +259,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
         for path in paths:
             print(path.resolve())
+        if args.task in ("daily", "morning", "huijin") and removed:
+            LOG.info("Removed %s report files older than two days", len(removed))
         if checkpoint_path is not None and checkpoints:
             content = json.dumps(
                 {"version": HUIJIN_STATE_VERSION, "etfs": checkpoints},
