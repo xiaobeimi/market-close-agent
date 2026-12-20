@@ -35,14 +35,17 @@ from market_close_agent.huijin import (
 from market_close_agent.models import SHANGHAI, DataUnavailable
 from market_close_agent.morning import MORNING_ETFS
 from market_close_agent.outputs import (
+    benchmark_sections,
     buffett_report,
     daily_report,
+    daily_wechat_html,
     huijin_estimate_html,
     huijin_report,
     huijin_trends_html,
     morning_report,
     prune_daily_reports,
     prune_reports,
+    valuation_tables,
     volume_chart,
 )
 from market_close_agent.providers import Providers, Requests, quote
@@ -161,7 +164,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("浦发银行", html)
         markdown = markdown_path.read_text()
         sections = markdown.strip().split("\n\n")
-        risk_notice, title, overview, valuation_title = sections[:4]
+        title, overview, valuation_title = sections[:3]
+        risk_notice = sections[-1]
         self.assertEqual(
             "**股市有风险，投资需谨慎。本文仅作为自己对市场理解的记录，"
             "不构成任何投资建议。投资者应自行承担投资风险。**",
@@ -170,7 +174,8 @@ class WorkflowTest(unittest.TestCase):
         valuation = markdown.split("## 市场估值锚\n", 1)[1].split(
             "## 宽基指数涨跌幅\n", 1
         )[0]
-        watch_title, watch_row = sections[-2:]
+        watch_title, watch_row = sections[-3:-1]
+        self.assertGreater(html.index("股市有风险，投资需谨慎"), html.index("浦发银行"))
         self.assertEqual("# 2026-12-04 A股收盘日报", title)
         self.assertEqual(
             "今天A股成交量2.00万亿，较上一交易日减少5000.00亿元，降幅20.00%，"
@@ -193,12 +198,18 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("| 美元兑人民币中间价 | 6.7050 | 2026-12-04 |", valuation)
         self.assertIn("| 中证2000 |", valuation)
         self.assertIn("| 科创50 |", valuation)
+        self.assertEqual(
+            ["中证全指（全A代表）", "上证50", "沪深300", "创业板", "科创50",
+             "中证500", "中证1000", "中证2000"],
+            [row["name"] for row in result["valuation"]["indices"]],
+        )
+        self.assertLess(valuation.index("| 上证50 |"), valuation.index("| 沪深300 |"))
+        self.assertLess(valuation.index("| 创业板 |"), valuation.index("| 科创50 |"))
         tail_headings = [
             (2, "股指期货持仓"),
             (3, "最近5个交易日持仓与标的指数涨跌"),
             (3, "净持仓变化与下一交易日指数涨跌频率"),
             (2, "巴菲特指数（资产证券化率）"),
-            (2, "股票分组"),
             (2, "自选股"),
         ]
         markdown_positions = [
@@ -210,14 +221,16 @@ class WorkflowTest(unittest.TestCase):
         ]
         self.assertEqual(sorted(markdown_positions), markdown_positions)
         self.assertEqual(sorted(html_positions), html_positions)
-        stock_groups = markdown[markdown_positions[-2]:markdown_positions[-1]]
-        self.assertIn("| 百元股 | 0 | 暂无 | — |", stock_groups)
-        self.assertIn("| 微盘股 | 暂无 | 暂无 | 暂无 |", stock_groups)
+        self.assertNotIn("stock_groups", result)
+        for text in (markdown, html):
+            self.assertNotIn("股票分组", text)
+            self.assertNotIn("百元股", text)
+            self.assertNotIn("微盘股", text)
         self.assertIn("## 宽基指数涨跌幅", sections)
         etf_section = markdown.split("## “国家队”宽基ETF份额观察\n", 1)[1]
         etf_section = etf_section.split("## 股指期货持仓\n", 1)[0].strip()
         self.assertEqual(
-            "**备注** 交易所接口已改为次日上午公布当日ETF份额数据，见明日早评更新。",
+            "**备注** 交易所接口已改为凌晨前公布当日ETF份额数据，明早的文章会跟踪国家队宽基ETF持仓。",
             etf_section,
         )
         self.assertIn(
@@ -240,11 +253,90 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(2, self.providers.market.call_count)
         self.assertEqual(2, self.providers.closing_limits.call_count)
         self.providers.market_totals.assert_called_once_with(date(2026, 12, 3))
-        self.assertEqual(6, self.providers.index_pe_history.call_count)
-        self.assertEqual(6, self.providers.index_dividend_yield.call_count)
-        self.providers.treasury_yields.assert_called_once_with(self.today)
+        self.assertEqual(8, self.providers.index_pe_history.call_count)
+        self.assertEqual(8, self.providers.index_dividend_yield.call_count)
+        self.assertEqual(
+            [self.today, date(2026, 11, 4), date(2026, 11, 3)],
+            [call.args[0] for call in self.providers.treasury_yields.call_args_list],
+        )
         self.providers.usd_cny_parity.assert_called_once_with(self.today)
         self.assertEqual(20, self.providers.futures_ranks.call_count)
+
+    def test_shared_top_three_indices_are_bold_and_colored_in_both_rankings(self):
+        def rows(names):
+            return [{"name": name, "percent": 1.0} for name in names]
+
+        for long_names, expected in (
+            (["科创50", "沪深300", "中证500", "上证50"], 2),
+            (["科创50", "中证1000", "中证2000", "上证50"], 0),
+        ):
+            lines = benchmark_sections({"index_rankings": {
+                "5": rows(["上证50", "沪深300", "创业板", "科创50"]),
+                "20": rows(long_names),
+            }})
+            markdown = "\n".join(lines)
+            self.assertEqual(expected, markdown.count("**沪深300**"))
+            self.assertNotIn("**上证50**", markdown)
+            self.assertNotIn("**科创50**", markdown)
+            html = daily_wechat_html(lines, b"")
+            self.assertEqual(expected, html.count(
+                '<strong style="color:#B42318;font-weight:700;">沪深300</strong>'
+            ))
+
+    def test_chinext_valuation_uses_available_monthly_pe_without_filling_sessions(self):
+        self.providers.index_pe_history.return_value = {
+            "2026-10-30": 30.0, "2026-11-30": 40.0, "2026-12-03": 35.0,
+        }
+        result = self.service.index_pe_valuation(
+            "399006", date(2016, 12, 4), self.today,
+            ["2026-12-01", "2026-12-02", "2026-12-03"],
+        )
+        self.assertEqual("2026-12-03", result["pe_date"])
+        self.assertEqual(35.0, result["pe_ttm"])
+        self.assertEqual(50.0, result["pe_percentile_available"])
+        self.assertEqual(2, result["pe_history_observations"])
+
+    def test_rate_month_changes_use_calendar_month_and_available_observations(self):
+        self.providers.treasury_yields.return_value = {
+            "cn": {"date": "2026-02-27", "percent": 1.8},
+            "us": {"date": "2026-02-26", "percent": 4.2},
+        }
+        self.providers.usd_cny_parity.return_value = 7.0
+        changes = self.service.rate_month_changes(
+            date(2026, 3, 31),
+            {"cn": {"date": "2026-03-31", "percent": 1.9},
+             "us": {"date": "2026-03-30", "percent": 4.0}},
+            7.07, ["2026-02-27", "2026-03-02"], False,
+        )
+        self.assertAlmostEqual(10, changes["cn"]["value"])
+        self.assertAlmostEqual(-20, changes["us"]["value"])
+        self.assertAlmostEqual(1, changes["usd_cny"]["value"])
+        self.assertEqual("2026-02-27", changes["usd_cny"]["baseline_date"])
+        self.assertEqual(date(2026, 2, 28), self.providers.treasury_yields.call_args.args[0])
+        rendered = "\n".join(valuation_tables({
+            "indices": [],
+            "treasury_10y": {"cn": {"date": "2026-03-31", "percent": 1.9}},
+            "usd_cny_parity": 7.07, "rate_month_changes": changes,
+        }, "2026-03-31"))
+        self.assertIn("| 中国10年期国债收益率 | 1.90% | 2026-03-31 | +10.00 BP |", rendered)
+        self.assertIn("| 美元兑人民币中间价 | 7.0700 | 2026-03-31 | 人民币相对美元贬值0.99% |", rendered)
+        for quote_change, expected in ((-1, "人民币相对美元升值1.01%"), (0, "人民币相对美元基本持平")):
+            rendered = "\n".join(valuation_tables({
+                "indices": [], "treasury_10y": {}, "usd_cny_parity": 7.0,
+                "rate_month_changes": {"usd_cny": {"value": quote_change, "unit": "%"}},
+            }, "2026-03-31"))
+            self.assertIn(expected, rendered)
+
+    def test_rate_month_changes_do_not_use_stale_or_missing_baselines(self):
+        self.providers.treasury_yields.return_value = {
+            "cn": {"date": "2026-02-01", "percent": 1.8},
+        }
+        self.providers.usd_cny_parity.return_value = None
+        self.assertEqual({}, self.service.rate_month_changes(
+            date(2026, 3, 31),
+            {"cn": {"date": "2026-03-31", "percent": 1.9}},
+            7.07, ["2026-02-27"], False,
+        ))
 
     def test_futures_comparison_aligns_sessions_and_retries_only_missing_variety(self):
         sessions = [
@@ -651,8 +743,8 @@ class WorkflowTest(unittest.TestCase):
             markdown,
         )
         html = html_path.read_text()
-        self.assertIn("<title>中央汇金宽基ETF份额跟踪（2026-12-04）</title>", html)
-        self.assertIn(">中央汇金宽基ETF份额跟踪（2026-12-04）</h1>", html)
+        self.assertIn("<title>中央汇金（国家队）宽基ETF份额跟踪（2026-12-04）</title>", html)
+        self.assertIn(">中央汇金（国家队）宽基ETF份额跟踪（2026-12-04）</h1>", html)
         self.assertNotIn("A股早报", html)
         self.assertIn("<p>截至上一交易日，", html)
         self.assertNotIn("全球市场", html)
@@ -953,8 +1045,10 @@ class WorkflowTest(unittest.TestCase):
         html = html_path.read_text()
         self.assertEqual(report, json.loads(json_path.read_text()))
         self.assertIn("股市有风险，投资需谨慎", html)
+        self.assertGreater(html.index("股市有风险，投资需谨慎"), html.index("数据来源：上海证券交易所"))
+        self.assertGreater(html.index("股市有风险，投资需谨慎"), html.index("如果您觉得以上数据对您有用"))
         self.assertNotIn("巴菲特指数", html)
-        self.assertIn("中央汇金宽基ETF份额跟踪", html)
+        self.assertIn("中央汇金（国家队）宽基ETF份额跟踪", html)
         self.assertNotIn("ETF 基金总份额观察", html)
         self.assertNotIn("回到参考高点进度", html)
         self.assertNotIn("宽基ETF份额与2025年高点对比", html)

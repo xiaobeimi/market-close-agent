@@ -3,11 +3,20 @@ import unittest
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from market_close_agent.market_analysis import copper_oil_history, copper_oil_report
+import pandas as pd
+
+from market_close_agent.market_analysis import (
+    copper_oil_history, copper_oil_report,
+)
+from market_close_agent.daily_analysis import (
+    csi1000_data, daily_market_analysis, daily_analysis_figure, hsi_data, series,
+)
+from market_close_agent.outputs import daily_report
 from market_close_agent.models import DataUnavailable
 from market_close_agent.providers import Requests
+from market_close_agent.store import Store
 
 
 class FakeResponse:
@@ -40,6 +49,164 @@ def westmetall_table(rows):
 
 
 class CopperOilAnalysisTest(unittest.TestCase):
+    def test_daily_pb_data_keeps_observations_and_quantile_waterlines(self):
+        history = pd.Series([1.0, 2.0, 3.0], index=pd.to_datetime([
+            "2016-12-15", "2021-12-15", "2026-12-14",
+        ]))
+        with patch("market_close_agent.daily_analysis.csi1000_pb_history", return_value=history) as load:
+            data = csi1000_data(Mock(), date(2026, 12, 15))
+        self.assertEqual(date(2026, 12, 15), load.call_args.args[1])
+        self.assertEqual([1, 2, 3], [point["value"] for point in data["primary"]["points"]])
+        self.assertEqual("2026-12-14", data["primary"]["points"][-1]["date"])
+        self.assertEqual([1.4, 2, 2.6], [line["value"] for line in data["levels"]])
+
+    def test_daily_hsi_keeps_latest_reading_separate_from_history_cutoff(self):
+        transport = Mock()
+        transport.get.return_value = FakeResponse(text='''
+            <div class="index-meta">估值数据日<strong>2026-12-15</strong></div>
+            <article class="metric-card"><div class="metric-name">PB · 市净率</div>
+            <div class="metric-value">1.23</div>
+            <div class="metric-sub">近10年百分位<strong>25.0%</strong></div></article>
+            <script>var d = [{"date":"2016-12-15","pb_pct":20},
+                            {"date":"2026-12-14","pb_pct":24}];</script>
+        ''')
+        data = hsi_data(transport, date(2026, 12, 15))
+        self.assertIn("2026-12-15", data["markdown"])
+        self.assertEqual("2026-12-14", data["primary"]["points"][-1]["date"])
+        self.assertEqual([0, 100], data["ylim"])
+        with self.assertRaises(DataUnavailable):
+            hsi_data(transport, date(2026, 12, 14))
+
+    def test_daily_chart_plots_series_on_separate_axes_and_waterlines(self):
+        dates = [date(2026, 12, 14), date(2026, 12, 15)]
+        figure = daily_analysis_figure({
+            "title": "股债收益差", "primary": series("收益差", "百分点", dates, [3, 4]),
+            "secondary": series("上证指数", "点", dates, [3500, 3600]),
+            "levels": [{"label": "中位数", "value": 3.5}],
+        })
+        self.assertGreater(figure.get_figwidth(), figure.get_figheight())
+        self.assertEqual(2, len(figure.axes))
+        self.assertEqual([3, 4], list(figure.axes[0].lines[0].get_ydata()))
+        self.assertEqual([3500, 3600], list(figure.axes[1].lines[0].get_ydata()))
+        self.assertEqual([3.5, 3.5], list(figure.axes[0].lines[1].get_ydata()))
+        self.assertEqual("%Y-%m", figure.axes[0].xaxis.get_major_formatter().fmt)
+
+    def test_daily_analysis_keeps_four_sections_when_one_source_fails(self):
+        def generate(_transport, end):
+            self.assertEqual(date(2026, 12, 15), end)
+            return {"title": "指标", "markdown": "# 指标\n\n摘要"}
+
+        with (
+            patch("market_close_agent.daily_analysis.spread_data", side_effect=generate),
+            patch("market_close_agent.daily_analysis.csi1000_data", side_effect=DataUnavailable("timeout")),
+            patch("market_close_agent.daily_analysis.hsi_data", side_effect=generate),
+            patch("market_close_agent.daily_analysis.copper_oil_data", side_effect=generate),
+        ):
+            sections = daily_market_analysis(Mock(), date(2026, 12, 15))
+        self.assertEqual(4, len(sections))
+        self.assertEqual("中证1000市净率走势", sections[1]["title"])
+        self.assertIn("数据暂不可用", sections[1]["markdown"])
+        self.assertIn("数据源请求超时", sections[1]["markdown"])
+
+    def test_daily_analysis_reuses_previous_cached_day_after_timeout(self):
+        cached = {
+            "title": "恒生指数PB分位",
+            "markdown": "# 恒生指数PB分位\n\n截至 **2026-12-16**，摘要。",
+            "primary": series(
+                "恒生指数PB分位", "%",
+                [date(2026, 12, 15), date(2026, 12, 16)], [20, 30],
+            ),
+        }
+        generic = lambda _transport, _end: {
+            "title": "指标",
+            "markdown": "# 指标\n\n摘要",
+            "primary": series("指标", "倍", [date(2026, 12, 16)], [1]),
+        }
+        with (
+            TemporaryDirectory() as directory,
+            patch("market_close_agent.daily_analysis.spread_data", side_effect=generic),
+            patch("market_close_agent.daily_analysis.csi1000_data", side_effect=generic),
+            patch("market_close_agent.daily_analysis.copper_oil_data", side_effect=generic),
+            patch(
+                "market_close_agent.daily_analysis.hsi_data",
+                side_effect=DataUnavailable("baifenwei: Read timed out"),
+            ),
+        ):
+            store = Store(Path(directory) / "market.sqlite3")
+            store.put(
+                "daily_market_analysis:恒生指数PB分位", "2026-12-16", cached
+            )
+            sections = daily_market_analysis(
+                Mock(), date(2026, 12, 17), store=store, directory=Path(directory)
+            )
+        fallback = next(item for item in sections if item["title"] == "恒生指数PB分位")
+        self.assertEqual("2026-12-16", fallback["fallback"]["available_for"])
+        self.assertIn("上一可用交易日（2026-12-16）", fallback["markdown"])
+        self.assertIn("数据源请求超时", fallback["markdown"])
+        self.assertEqual(2, len(fallback["primary"]["points"]))
+
+    def test_daily_analysis_recovers_fallback_from_archived_report_json(self):
+        generic = lambda _transport, _end: {
+            "title": "指标",
+            "markdown": "# 指标\n\n摘要",
+            "primary": series("指标", "倍", [date(2026, 12, 16)], [1]),
+        }
+        archived = {
+            "title": "铜油比与沪深300",
+            "markdown": "# 铜油比与沪深300\n\n截至 **2026-12-16**，摘要。",
+            "primary": series(
+                "沪深300", "点",
+                [date(2026, 12, 15), date(2026, 12, 16)], [3900, 4000],
+            ),
+        }
+        with (
+            TemporaryDirectory() as directory,
+            patch("market_close_agent.daily_analysis.spread_data", side_effect=generic),
+            patch("market_close_agent.daily_analysis.csi1000_data", side_effect=generic),
+            patch("market_close_agent.daily_analysis.hsi_data", side_effect=generic),
+            patch(
+                "market_close_agent.daily_analysis.copper_oil_data",
+                side_effect=DataUnavailable("westmetall: Read timed out"),
+            ),
+        ):
+            root = Path(directory)
+            (root / "daily-2026-12-16.json").write_text(json.dumps({
+                "market_analysis": [archived],
+            }))
+            sections = daily_market_analysis(
+                Mock(), date(2026, 12, 17),
+                store=Store(root / "market.sqlite3"), directory=root,
+            )
+        fallback = next(item for item in sections if item["title"] == "铜油比与沪深300")
+        self.assertEqual("2026-12-16", fallback["fallback"]["available_for"])
+        self.assertIn("上一可用交易日（2026-12-16）", fallback["markdown"])
+
+    def test_daily_archives_analysis_and_embeds_chart_before_risk_notice(self):
+        titles = ["股债收益性价比（沪深300指数）", "中证1000市净率走势", "恒生指数PB分位", "铜油比与沪深300"]
+        report = {
+            "trade_date": "2026-12-15", "previous_session": None,
+            "closing_limits": None, "watchlist": [],
+            "metrics": {"total_turnover_cny": None, "missing_turnover": 0,
+                        "advancing": 0, "declining": 0, "unchanged": 0,
+                        "median_return_pct": None},
+            "market_analysis": [
+                {"title": title, "markdown": f"# {title}\n\n截至 **2026-12-14**，摘要。",
+                 "primary": series("指标", "倍", [date(2026, 12, 13), date(2026, 12, 14)], [1, 2])}
+                for title in titles
+            ],
+        }
+        with TemporaryDirectory() as directory:
+            paths = daily_report(Path(directory), report)
+            self.assertEqual({".json", ".md", ".html"}, {path.suffix for path in Path(directory).iterdir()})
+            self.assertEqual(report, json.loads(paths[0].read_text()))
+            markdown, html = paths[1].read_text(), paths[2].read_text()
+        self.assertEqual(4, html.count('src="data:image/png;base64,'))
+        for title in titles:
+            self.assertIn(f"### {title}", markdown)
+            self.assertIn(f'alt="{title}"', html)
+            self.assertLess(html.index(f'alt="{title}"'), html.index("股市有风险"))
+        self.assertIn("2026-12-14", html)
+
     def transport(self, copper_rows, oil_rows, index_rows):
         transport = Mock(spec=Requests)
         cash_rows = [

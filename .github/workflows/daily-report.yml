@@ -40,35 +40,59 @@ jobs:
           from market_close_agent.store import Store
 
           store = Store(Path(".state/market.sqlite3"))
-          # The runner starts with a fresh cache. Restore the chart's rolling monthly observations.
-          for path in sorted(Path("reports").glob("daily-????-??-??.json"), reverse=True):
-              trend = json.loads(path.read_text()).get("buffett_trend", {})
-              if trend.get("ratios"):
-                  for row in trend["ratios"]:
-                      if row["source"] == "market_close_agent":
-                          store.put("buffett_observation", row["date"], {"percent": row["percent"]})
-                  break
+          # The runner starts with a fresh cache. Restore the Buffett observation history.
+          history = Path("data/buffett-observations.json")
+          if history.exists():
+              for day, observation in json.loads(history.read_text()).items():
+                  store.put("buffett_observation", day, observation)
           PY
           uv run --locked market-close daily
+          uv run --locked python - <<'PY'
+          import json
+          from pathlib import Path
+          from market_close_agent.store import Store
 
-      - name: Publish reports
-        if: always()
-        run: |
-          mkdir -p reports
-          if compgen -G ".state/reports/daily-*.md" > /dev/null; then
-            cp .state/reports/daily-*.md reports/
-          fi
-          if compgen -G ".state/reports/daily-*.json" > /dev/null; then
-            cp .state/reports/daily-*.json reports/
-          fi
-          if compgen -G ".state/reports/daily-*.html" > /dev/null; then
-            cp .state/reports/daily-*.html reports/
-          fi
+          store = Store(Path(".state/market.sqlite3"))
+          observations = store.date_range(
+              "buffett_observation", "0000-00-00", "9999-99-99"
+          )
+          if observations:
+              path = Path("data/buffett-observations.json")
+              path.write_text(
+                  json.dumps(observations, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+              )
+          PY
       - name: Upload generated reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: market-close-reports-${{ github.run_id }}
-          path: reports/
+          path: |
+            .state/reports/daily-*.md
+            .state/reports/daily-*.json
+            .state/reports/daily-*.html
           if-no-files-found: warn
           retention-days: 60
+
+      - name: Commit Buffett observation history
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [[ -f data/buffett-observations.json ]]; then
+            git add data/buffett-observations.json
+          fi
+          if ! git diff --cached --quiet; then
+            commit_message=$(python3 - <<'PY'
+          import secrets
+          import string
+
+          print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(16)))
+          PY
+            )
+            git commit -m "$commit_message"
+            if ! git push; then
+              git pull --rebase origin "$GITHUB_REF_NAME"
+              git push
+            fi
+          fi

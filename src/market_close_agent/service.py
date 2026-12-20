@@ -1,5 +1,6 @@
 import json
 import logging
+from calendar import monthrange
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 from fractions import Fraction
@@ -196,6 +197,24 @@ class MarketService:
                 code, start, date.fromisoformat(prior_sessions[-1])
             )
         observation = day
+        if code == "399006":
+            # 此来源提供月末及最新观测，不按日频补齐或重复计入分位样本。
+            eligible = sorted(key for key in history if key <= day.isoformat())
+            if not eligible:
+                return None
+            observation = date.fromisoformat(eligible[-1])
+            sample = eligible[:-1]
+            pe = history[eligible[-1]]
+            return {
+                "pe_ttm": pe, "pe_date": eligible[-1],
+                "pe_percentile_5y": None,
+                "pe_percentile_available": (
+                    100 * sum(history[key] <= pe for key in sample) / len(sample)
+                    if sample else None
+                ),
+                "pe_history_start": sample[0] if sample else None,
+                "pe_history_observations": len(sample),
+            }
         if day.isoformat() not in history and prior_sessions:
             observation = date.fromisoformat(prior_sessions[-1])
         observation_key = observation.isoformat()
@@ -375,7 +394,53 @@ class MarketService:
         fx = self.cached_daily_data(
             "usd_cny_parity", key, lambda: self.providers.usd_cny_parity(day), refresh
         )
-        return {"indices": indices, "treasury_10y": yields or {}, "usd_cny_parity": fx}
+        changes = self.rate_month_changes(day, yields or {}, fx, sessions, refresh)
+        return {
+            "indices": indices, "treasury_10y": yields or {}, "usd_cny_parity": fx,
+            "rate_month_changes": changes,
+        }
+
+    def rate_month_changes(
+        self, day: date, yields: dict[str, Any], fx: float | None,
+        sessions: list[str], refresh: bool,
+    ) -> dict[str, Any]:
+        def month_before(observed: date) -> date:
+            year = observed.year - (observed.month == 1)
+            month = observed.month - 1 or 12
+            return date(year, month, min(observed.day, monthrange(year, month)[1]))
+
+        changes = {}
+        for code, current in yields.items():
+            target = month_before(date.fromisoformat(current["date"]))
+            historical = self.cached_daily_data(
+                "treasury_yields", target.isoformat(),
+                lambda target=target: self.providers.treasury_yields(target), refresh,
+            )
+            baseline = (historical or {}).get(code)
+            if baseline and 0 <= (target - date.fromisoformat(baseline["date"])).days <= 7:
+                changes[code] = {
+                    "value": (current["percent"] - baseline["percent"]) * 100,
+                    "unit": "BP", "baseline_date": baseline["date"],
+                }
+        target = month_before(day)
+        candidates = sorted(
+            (session for session in sessions
+             if 0 <= (target - date.fromisoformat(session)).days <= 7), reverse=True,
+        )
+        if fx is not None:
+            for session in candidates:
+                baseline = self.cached_daily_data(
+                    "usd_cny_parity", session,
+                    lambda session=session: self.providers.usd_cny_parity(date.fromisoformat(session)),
+                    refresh,
+                )
+                if baseline is not None and baseline > 0:
+                    changes["usd_cny"] = {
+                        "value": (fx / baseline - 1) * 100,
+                        "unit": "%", "baseline_date": session,
+                    }
+                    break
+        return changes
 
     def etf_shares_by_date(
         self, sessions: list[str], refresh: bool
@@ -592,14 +657,6 @@ class MarketService:
         amounts = [
             value for row in traded if (value := row["turnover_cny"]) is not None
         ]
-        hundred_yuan = [
-            row
-            for row in traded
-            if row["close_cny"] is not None and row["close_cny"] >= 100
-        ]
-        hundred_yuan_returns = [
-            change for row in hundred_yuan if (change := row["change_pct"]) is not None
-        ]
         by_symbol = {row["symbol"]: row for row in quotes}
         LOG.info("Market snapshot completed with %s rows", len(quotes))
         LOG.info("Calculating previous-session comparison")
@@ -612,8 +669,6 @@ class MarketService:
         buffett_trend = self.buffett_trend(day, now.date(), valuation["buffett_indicator"])
         LOG.info("Calculating benchmark index and ETF tracking")
         benchmark_tracking = self.benchmark_tracking(day, now.date(), refresh)
-        LOG.info("Calculating stock groups")
-        microcaps = self.microcaps(day, now, traded, refresh)
         LOG.info("Loading CFFEX futures positions")
         futures_positions, futures_history = self.futures_comparison(
             day, benchmark_tracking.pop("daily_returns"), refresh
@@ -641,15 +696,6 @@ class MarketService:
             "valuation": valuation,
             "buffett_trend": buffett_trend,
             "benchmark_tracking": benchmark_tracking,
-            "stock_groups": {
-                "hundred_yuan": {
-                    "stocks": len(hundred_yuan),
-                    "median_return_pct": median(hundred_yuan_returns)
-                    if hundred_yuan_returns
-                    else None,
-                },
-                "microcaps": microcaps,
-            },
             "futures_positions": futures_positions,
             "futures_positions_history": futures_history,
             "futures_position_frequencies": position_change_frequencies(futures_history),

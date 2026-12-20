@@ -149,7 +149,7 @@ def buffett_trend_png(trend: dict[str, Any], *, chinese: bool = False) -> bytes:
         return b""
 
     from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
+    from matplotlib.dates import AutoDateLocator, DateFormatter
     from matplotlib.figure import Figure
     from matplotlib.ticker import PercentFormatter
 
@@ -184,14 +184,9 @@ def buffett_trend_png(trend: dict[str, Any], *, chinese: bool = False) -> bytes:
     right.yaxis.set_major_formatter(PercentFormatter(100, decimals=0))
     axis.tick_params(axis="y", colors=blue)
     right.tick_params(axis="y", colors=orange)
-    locator = AutoDateLocator(minticks=4, maxticks=8)
+    locator = AutoDateLocator(minticks=4, maxticks=6)
     axis.xaxis.set_major_locator(locator)
-    if chinese:
-        from matplotlib.dates import DateFormatter
-
-        axis.xaxis.set_major_formatter(DateFormatter("%Y-%m"))
-    else:
-        axis.xaxis.set_major_formatter(ConciseDateFormatter(locator))
+    axis.xaxis.set_major_formatter(DateFormatter("%Y-%m"))
     axis.set_xlim(date.fromisoformat(dates[0]), date.fromisoformat(dates[-1]))
     axis.grid(axis="y", color="#e2e8f0", linewidth=0.7)
     axis.set_title(
@@ -256,50 +251,38 @@ def valuation_tables(valuation: dict[str, Any], trade_date: str) -> list[str]:
             "",
             "### 利率与汇率",
             "",
-            "| 指标 | 数值 | 观测日期 |",
-            "| --- | ---: | --- |",
+            "| 指标 | 数值 | 观测日期 | 近1月变化 |",
+            "| --- | ---: | --- | ---: |",
         ]
     )
+    def month_change(code: str) -> str:
+        change = valuation.get("rate_month_changes", {}).get(code)
+        if not change:
+            return "暂无"
+        if code == "usd_cny":
+            # 人民币的美元价值是 USD/CNY 报价的倒数，不能只翻转涨跌符号。
+            percent = -change["value"] / (1 + change["value"] / 100)
+            if abs(percent) < 0.005:
+                return "人民币相对美元基本持平"
+            direction = "升值" if percent > 0 else "贬值"
+            return f"人民币相对美元{direction}{abs(percent):.2f}%"
+        separator = " " if change["unit"] == "BP" else ""
+        return f"{change['value']:+.2f}{separator}{change['unit']}"
+
     for code, name in (("cn", "中国10年期国债收益率"), ("us", "美国10年期国债收益率")):
         rate = valuation["treasury_10y"].get(code)
         value, observed = (
             (f"{rate['percent']:.2f}%", rate["date"]) if rate else ("暂无", "—")
         )
-        lines.append(f"| {name} | {value} | {observed} |")
+        lines.append(f"| {name} | {value} | {observed} | {month_change(code)} |")
     if "usd_cny_parity" in valuation:
         rate = valuation["usd_cny_parity"]
         parity, observed = (
             (f"{rate:.4f}", trade_date) if rate is not None else ("暂无", "—")
         )
-        lines.append(f"| 美元兑人民币中间价 | {parity} | {observed} |")
+        lines.append(f"| 美元兑人民币中间价 | {parity} | {observed} | {month_change('usd_cny')} |")
+    lines.extend(["", "近1月按各指标观测日期回溯一个自然月，休市取此前最近可得值。利率变化单位为BP（1BP=0.01个百分点）；汇率变化展示人民币相对美元的升值或贬值幅度。"])
     return lines
-
-
-def stock_group_table(groups: dict[str, Any]) -> list[str]:
-    stock_rows = []
-    if (hundred_yuan := groups.get("hundred_yuan")) is not None:
-        change = metric_with_unit(hundred_yuan["median_return_pct"], "%")
-        stock_rows.append(f"| 百元股 | {hundred_yuan['stocks']:,} | {change} | — |")
-    if "microcaps" in groups:
-        if (microcaps := groups["microcaps"]) is not None:
-            change = metric_with_unit(microcaps["median_return_pct"], "%")
-            cap = microcaps["median_market_cap_cny"] / 1e8
-            stock_rows.append(
-                f"| 微盘股 | {microcaps['stocks']:,} | {change} | {cap:.2f}亿元 |"
-            )
-        else:
-            stock_rows.append("| 微盘股 | 暂无 | 暂无 | 暂无 |")
-    if not stock_rows:
-        return []
-    return [
-        "## 股票分组",
-        "",
-        "| 分组 | 家数 | 涨跌幅中位数 | 总市值中位数 |",
-        "| --- | ---: | ---: | ---: |",
-        *stock_rows,
-        "",
-        "按有成交A股统计。百元股收盘价达到100元，微盘股取总市值最小的400只。",
-    ]
 
 
 def public_huijin_report(report: dict[str, Any]) -> dict[str, Any]:
@@ -401,7 +384,7 @@ def morning_report(directory: Path, report: dict[str, Any]) -> list[Path]:
             )
     lines.extend(["", HUIJIN_CLOSING_NOTE])
     write_bytes(paths[1], ("\n".join(lines) + "\n").encode())
-    html_title = f"中央汇金宽基ETF份额跟踪（{report['report_date']}）"
+    html_title = f"中央汇金（国家队）宽基ETF份额跟踪（{report['report_date']}）"
     huijin_section = morning_huijin_html(report["report_date"], waterline)
     trends = huijin_trends_html(report.get("huijin_trends", []))
     html = f"""<!doctype html>
@@ -646,10 +629,7 @@ def huijin_report(directory: Path, report: dict[str, Any]) -> list[Path]:
     )
 
     article = f"""<div id="article" style="max-width:760px;margin:0 auto;background:#ffffff;padding:28px 22px 36px;box-sizing:border-box;color:#20242a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;line-height:1.75;">
-    <div style="padding:13px 16px;background:#fff8e6;border-left:4px solid #c58b2a;color:#6b4a10;font-size:14px;margin-bottom:24px;">
-      <strong>股市有风险，投资需谨慎。</strong>本文仅作为自己对市场理解的记录，不构成任何投资建议。投资者应自行承担投资风险。
-    </div>
-    <h1 style="margin:0 0 8px;font-size:28px;line-height:1.35;color:#171b20;">中央汇金宽基ETF份额跟踪</h1>
+    <h1 style="margin:0 0 8px;font-size:28px;line-height:1.35;color:#171b20;">中央汇金（国家队）宽基ETF份额跟踪</h1>
     <p style="margin:0 0 22px;color:#7a828c;font-size:13px;">
       报告日期 {escape(report["report_date"])} · 份额日期 {escape(target or "待核对")}
     </p>
@@ -660,9 +640,12 @@ def huijin_report(directory: Path, report: dict[str, Any]) -> list[Path]:
       数据来源：上海证券交易所、深圳证券交易所公开ETF份额数据。行情与份额可能因交易所发布时间不同而存在一个交易日的滞后。
     </p>
     <p style="margin:16px 0 0;color:#334155;">{escape(HUIJIN_CLOSING_NOTE)}</p>
+    <div style="padding:13px 16px;background:#fff8e6;border-left:4px solid #c58b2a;color:#6b4a10;font-size:14px;margin-top:24px;">
+      <strong>股市有风险，投资需谨慎。</strong>本文仅作为自己对市场理解的记录，不构成任何投资建议。投资者应自行承担投资风险。
+    </div>
   </div>"""
     html = wechat_article_shell(
-        f'{report["report_date"]} 中央汇金宽基ETF份额跟踪', article
+        f'{report["report_date"]} 中央汇金（国家队）宽基ETF份额跟踪', article
     )
     write_bytes(html_path, html.encode())
     return [json_path, html_path]
@@ -772,19 +755,29 @@ def benchmark_sections(tracking: dict[str, Any]) -> list[str]:
         "| ---: | --- | ---: | ---: | --- | ---: |",
     ]
     ranks = tracking["index_rankings"]
+    shared_leaders = {
+        row["name"] for row in ranks["5"][:3] if row["percent"] is not None
+    } & {
+        row["name"] for row in ranks["20"][:3] if row["percent"] is not None
+    }
+
+    def index_name(row: dict[str, Any]) -> str:
+        name = row["name"]
+        return f"**{name}**" if name in shared_leaders else name
+
     for rank, (short, long) in enumerate(zip(ranks["5"], ranks["20"]), start=1):
         short_rank = rank if short["percent"] is not None else "—"
         long_rank = rank if long["percent"] is not None else "—"
         lines.append(
-            f"| {short_rank} | {short['name']} | {percent(short['percent'])} | "
-            f"{long_rank} | {long['name']} | {percent(long['percent'])} |"
+            f"| {short_rank} | {index_name(short)} | {percent(short['percent'])} | "
+            f"{long_rank} | {index_name(long)} | {percent(long['percent'])} |"
         )
     lines.extend(
         [
             "",
             "## “国家队”宽基ETF份额观察",
             "",
-            "**备注** 交易所接口已改为次日上午公布当日ETF份额数据，见明日早评更新。",
+            "**备注** 交易所接口已改为凌晨前公布当日ETF份额数据，明早的文章会跟踪国家队宽基ETF持仓。",
         ]
     )
     return lines
@@ -814,25 +807,43 @@ document.getElementById('copy').addEventListener('click', () => {{
 </body></html>"""
 
 
-def daily_wechat_html(lines: list[str], png: bytes) -> str:
+def daily_wechat_html(
+    lines: list[str], png: bytes, analyses: list[dict[str, Any]] | None = None,
+) -> str:
+    from .daily_analysis import daily_analysis_png
+
+    analysis_images = {
+        item["title"]: b64encode(daily_analysis_png(item)).decode("ascii")
+        for item in analyses or [] if item.get("primary")
+    }
     def inline(value: str) -> str:
         return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escape(value))
 
     def table_row(line: str, heading: bool) -> str:
         tag = "th" if heading else "td"
         fill = "background:#edf3fb;font-weight:600;" if heading else ""
+        def cell_content(cell: str) -> str:
+            rendered = inline(cell.strip())
+            if ranking_table:
+                rendered = rendered.replace(
+                    "<strong>", '<strong style="color:#B42318;font-weight:700;">'
+                )
+            return rendered
+
         cells = "".join(
             f'<{tag} style="border:1px solid #d9e2ee;padding:6px 4px;{fill}">'
-            f"{inline(cell.strip())}</{tag}>"
+            f"{cell_content(cell)}</{tag}>"
             for cell in line.strip("|").split("|")
         )
         return f"<tr>{cells}</tr>"
 
     sections = []
     table = False
+    ranking_table = False
     for line in [*lines, ""]:
         if line.startswith("|"):
             if not table:
+                ranking_table = line.startswith("| 5日排名 |")
                 sections.append('<table style="border-collapse:collapse;width:100%;font-size:12px;margin:10px 0 16px;table-layout:fixed;overflow-wrap:anywhere;">')
             if not re.fullmatch(r"[|\s:\-]+", line):
                 sections.append(table_row(line, heading=not table))
@@ -848,6 +859,12 @@ def daily_wechat_html(lines: list[str], png: bytes) -> str:
             level = len(marker)
             size = {1: 26, 2: 20, 3: 16}[level]
             sections.append(f'<h{level} style="margin:22px 0 9px;color:#173354;font-size:{size}px;line-height:1.45;">{inline(title)}</h{level}>')
+            if level == 3 and title in analysis_images:
+                sections.append(
+                    '<p style="margin:16px 0;"><img style="display:block;width:100%;height:auto;" '
+                    f'src="data:image/png;base64,{escape(analysis_images[title], quote=True)}" '
+                    f'alt="{escape(title, quote=True)}"></p>'
+                )
         elif line:
             sections.append(f'<p style="margin:8px 0 14px;">{inline(line)}</p>')
             if line == BUFFETT_NOTE:
@@ -902,8 +919,6 @@ def daily_report(directory: Path, report: dict[str, Any]) -> list[Path]:
         f"涨跌幅中位数{median_return}，{breadth}，{limit_summary}。"
     )
     lines = [
-        RISK_NOTICE,
-        "",
         f"# {report['trade_date']} A股收盘日报",
         "",
         overview,
@@ -938,8 +953,6 @@ def daily_report(directory: Path, report: dict[str, Any]) -> list[Path]:
                 "", f"## {BUFFETT_TITLE}", "",
                 f"**{buffett_summary(valuation['buffett_indicator'])}**", "", BUFFETT_NOTE,
             ])
-        if stocks := stock_group_table(report.get("stock_groups", {})):
-            lines.extend(["", *stocks])
     if report["watchlist"]:
         lines.extend(["", "## 自选股", ""])
     for row in report["watchlist"]:
@@ -951,10 +964,17 @@ def daily_report(directory: Path, report: dict[str, Any]) -> list[Path]:
                 f" · 涨跌幅（%）{display(row['change_pct'])}"
                 f" · 成交量（股）{display(row['volume_shares'])}"
             )
+    analyses = report.get("market_analysis", [])
+    if analyses:
+        lines.extend(["", "## 市场分析"])
+        for item in analyses:
+            lines.extend(["", f"### {item['title']}", ""])
+            lines.extend(item["markdown"].split("\n", 1)[1].strip().splitlines())
+    lines.extend(["", RISK_NOTICE])
     write_bytes(paths[1], ("\n".join(lines) + "\n").encode())
     png = buffett_trend_png(report.get("buffett_trend", {}))
     html_path = stem.with_suffix(".html")
-    write_bytes(html_path, daily_wechat_html(lines, png).encode())
+    write_bytes(html_path, daily_wechat_html(lines, png, analyses).encode())
     paths.append(html_path)
     return paths
 

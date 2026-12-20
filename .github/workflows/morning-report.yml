@@ -41,25 +41,15 @@ jobs:
             exit 1
           fi
 
-      - name: Publish reports
-        if: always()
-        run: |
-          mkdir -p reports
-          if compgen -G ".state/reports/morning-*.md" > /dev/null; then
-            cp .state/reports/morning-*.md reports/
-          fi
-          if compgen -G ".state/reports/morning-*.json" > /dev/null; then
-            cp .state/reports/morning-*.json reports/
-          fi
-          if compgen -G ".state/reports/morning-*.html" > /dev/null; then
-            cp .state/reports/morning-*.html reports/
-          fi
       - name: Upload generated reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: market-morning-reports-${{ github.run_id }}
-          path: reports/
+          path: |
+            .state/reports/morning-*.md
+            .state/reports/morning-*.json
+            .state/reports/morning-*.html
           if-no-files-found: warn
           retention-days: 60
 

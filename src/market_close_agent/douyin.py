@@ -217,33 +217,14 @@ def daily_pages(report):
             f"{parity:.4f}" if parity is not None else "暂无",
             report["trade_date"],
         ])
-    groups = report.get("stock_groups") or {}
-    if (hundred := groups.get("hundred_yuan")) is not None:
-        rate_rows.append([
-            "百元股", f'{hundred["stocks"]:,}家',
-            f'涨跌幅中位数 {amount(hundred["median_return_pct"], 1, "%", signed=True)}',
-        ])
-    if "microcaps" in groups:
-        micro = groups["microcaps"]
-        if micro is not None:
-            rate_rows.append([
-                "微盘股", f'{micro["stocks"]:,}家',
-                (
-                    f'中位数 {amount(micro["median_return_pct"], 1, "%", signed=True)}'
-                    f' · 市值中位 {micro["median_market_cap_cny"] / 1e8:.2f}亿'
-                ),
-            ])
-        else:
-            rate_rows.append(["微盘股", "暂无", "暂无"])
     if rate_rows:
         valuation_tables.append((
-            "利率汇率与股票分组", ["指标", "数值", "观测日期 / 口径"], rate_rows,
+            "利率汇率", ["指标", "数值", "观测日期 / 口径"], rate_rows,
             [0.28, 0.20, 0.52],
         ))
-        valuation_notes += wrap_note("百元股收盘价达到100元；微盘股取总市值最小的400只，按有成交A股统计。")
     if valuation_tables:
         yield Page(
-            "估值与利率", "指数估值 · 利率汇率 · 股票分组",
+            "估值与利率", "指数估值 · 利率汇率",
             tables=tuple(valuation_tables), notes=valuation_notes,
         )
 

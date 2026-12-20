@@ -36,6 +36,7 @@ uv run --locked market-close volume --days 10
 - `market-analysis --chart csi1000-pb` writes a CSI 1000 overall price-to-book chart and commentary. It uses Legulegu month-end observations and the latest available value for the current month, with horizontal lines at the 20th, 50th and 80th percentiles of the ten-year sample.
 - `market-analysis --chart hsi-pb` plots the Hang Seng Index PB percentile history and reports the latest published PB and its ten-year percentile. The latest reading and the plotted history can have different end dates.
 - `market-analysis --chart all` writes every chart and combines their summaries into one `market-analysis-YYYY-MM-DD.md`, named for the requested cutoff date.
+- `daily` also includes the equity-bond spread, CSI 1000 PB, Hang Seng PB percentile, and copper-oil/CSI 300 trends. Daily reports draw compact charts directly from the data and embed them in HTML; JSON archives the plotted series and Markdown retains the commentary. Each analysis uses the report date as its cutoff. Successful results are cached in SQLite; when a later fetch fails, the report explicitly reuses the latest earlier successful observation instead of showing an unavailable notice. When no cached observation exists, the notice names the data-source failure. Standalone `market-analysis` charts and outputs are unchanged.
 
 ## Sources and coverage
 
@@ -76,11 +77,11 @@ Upstream references are [AKShare stock quote adapters](https://github.com/akfami
 
 ## Scheduled reports
 
-The GitHub Actions workflow runs at 08:30 UTC on weekdays, which is 16:30 Asia/Shanghai. It generates the daily report, removes local daily reports older than two calendar days, copies Markdown and JSON into `reports/`, and uploads the generated reports as a workflow artifact. Report files are ignored by Git.
+The GitHub Actions workflow runs at 08:30 UTC on weekdays, which is 16:30 Asia/Shanghai. It generates the daily report and uploads the Markdown, JSON, and HTML directly from `.state/reports/` as a workflow artifact. Generated reports are never committed or pushed to Git. The workflow restores and commits only the historical Buffett observations in `data/buffett-observations.json` for later runs.
 
-The WeChat morning workflow runs at 06:00 Asia/Shanghai Monday through Friday. It publishes the HTML, Markdown, and JSON reports into `reports/` and uploads them as a workflow artifact. Open `morning-YYYY-MM-DD.html` in a browser to copy the rendered article into the WeChat Official Accounts editor.
+The WeChat morning workflow runs at 06:00 Asia/Shanghai Monday through Friday. It uploads the HTML, Markdown, and JSON reports directly from `.state/reports/` as a workflow artifact; generated reports are never committed or pushed to Git. Open `morning-YYYY-MM-DD.html` from the downloaded artifact in a browser to copy the rendered article into the WeChat Official Accounts editor.
 
-The morning and Huijin reports use named year-end holdings as the baseline. The HTML summary shows daily fund share changes, net creation or redemption, disclosed year-end ownership, and the estimated share count as a percentage of the named year-end holding. Missing sessions pause the affected ETF. Out-of-range estimates use a fallback value when the necessary disclosures are available. The workflow commits the checkpoints to `data/huijin-holdings-state.json`. Local runs seed from that file and save their progress in `.state/` outside report retention.
+The morning and Huijin reports use named year-end holdings as the baseline. The HTML summary shows daily fund share changes, net creation or redemption, disclosed year-end ownership, and the estimated share count as a percentage of the named year-end holding. Missing sessions pause the affected ETF. Out-of-range estimates use a fallback value when the necessary disclosures are available. The workflow commits the historical ETF share checkpoints to `data/huijin-holdings-state.json`. Local runs seed from that file and save their progress in `.state/` outside report retention.
 
 The initial checkpoint covers the 225 sessions through 2026-12-08. For the one-time Shanghai backfill, the [public ETF share archive](https://www.hongligu.com/national-team/etf) filled gaps in direct exchange responses and matched all 549 available direct observations. Shenzhen history was fetched from the exchange. Subsequent updates use the two exchange feeds.
 

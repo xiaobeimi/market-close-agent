@@ -8,6 +8,7 @@ from collections.abc import Callable
 from datetime import date, datetime
 from datetime import time as clock_time
 from html import unescape
+from hashlib import md5
 from typing import Any, TypeVar
 from zipfile import BadZipFile
 
@@ -446,6 +447,27 @@ class Providers:
         return dates
 
     def index_pe_history(self, code: str, start: date, end: date) -> dict[str, float]:
+        if code == "399006":
+            def load_chinext() -> dict[str, float]:
+                from akshare.stock.valuation.stock_a_pe_and_pb import get_cookie_csrf
+
+                url = "https://legulegu.com/api/stockdata/index-basic-pe"
+                response = requests.get(
+                    url,
+                    params={"token": md5(date.today().isoformat().encode()).hexdigest(),
+                            "indexCode": "399006.SZ"},
+                    **get_cookie_csrf(url="https://legulegu.com/stockdata/index-basic?indexCode=399006.SZ"),
+                    timeout=20,
+                )
+                response.raise_for_status()
+                return {
+                    row["date"]: pe for row in response.json()["data"]
+                    if start.isoformat() <= row["date"] <= end.isoformat()
+                    and (pe := numeric(row["addTtmPe"])) is not None and pe > 0
+                }
+
+            return self.transport.call("legulegu", load_chinext)
+
         def load() -> dict[str, float]:
             frame = ak.index_hist_csindex(
                 symbol=code, start_date=compact(start), end_date=compact(end)
@@ -855,6 +877,10 @@ class Providers:
         return parse_position_rank(response.content, day, variety)
 
     def index_dividend_yield(self, code: str, day: date) -> float | None:
+        # 中证的股息率文件不覆盖创业板指，避免每次请求已确认不存在的文件。
+        if code == "399006":
+            return None
+
         def load() -> float | None:
             frame = ak.index_value_csindex(symbol=code)
             for value in frame.loc[frame["日期"] == day, "股息率2"]:

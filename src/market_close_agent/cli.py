@@ -22,6 +22,7 @@ from .market_analysis import (
     hsi_pb_report,
     market_analysis_report,
 )
+from .daily_analysis import daily_market_analysis
 from .models import DataUnavailable
 from .outputs import (
     buffett_report,
@@ -223,10 +224,17 @@ def main(argv: list[str] | None = None) -> int:
                 state["day"] = args.end
         result = graph.invoke(state)["result"]
         if args.task == "daily":
+            LOG.info("Loading market analysis charts")
+            result["market_analysis"] = daily_market_analysis(
+                transport,
+                date.fromisoformat(result["trade_date"]),
+                store=store,
+                directory=directory,
+            )
             LOG.info("Writing daily report files")
             paths = daily_report(directory, result)
             removed = prune_reports(
-                directory, date.fromisoformat(result["report_date"]), ("daily",), 2
+                directory, date.fromisoformat(result["trade_date"]), ("daily",), 2
             )
             LOG.info("Daily report files completed")
         elif args.task == "morning":

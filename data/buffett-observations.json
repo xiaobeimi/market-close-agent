@@ -1,0 +1,42 @@
+{
+  "2026-12-14": {
+    "beijing_source": "tencent",
+    "gdp": {
+      "cny": 140187920000000.0,
+      "year": 2025
+    },
+    "market_cap_cny": 100613571000000.0,
+    "market_cap_date": "2026-12-14",
+    "percent": 71.77049991183263
+  },
+  "2026-12-15": {
+    "beijing_source": "tencent",
+    "gdp": {
+      "cny": 140187920000000.0,
+      "year": 2025
+    },
+    "market_cap_cny": 100544762000000.0,
+    "market_cap_date": "2026-12-15",
+    "percent": 71.72141651006734
+  },
+  "2026-12-16": {
+    "beijing_source": "tencent",
+    "gdp": {
+      "cny": 140187920000000.0,
+      "year": 2025
+    },
+    "market_cap_cny": 100398004000000.0,
+    "market_cap_date": "2026-12-16",
+    "percent": 71.6167298865694
+  },
+  "2026-12-17": {
+    "beijing_source": "tencent",
+    "gdp": {
+      "cny": 140187920000000.0,
+      "year": 2025
+    },
+    "market_cap_cny": 100331448000000.0,
+    "market_cap_date": "2026-12-17",
+    "percent": 71.56925361329279
+  }
+}
