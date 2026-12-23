@@ -6,8 +6,10 @@ import re
 import sqlite3
 from contextlib import ExitStack, closing
 from datetime import date
+from functools import partial
 from pathlib import Path
 
+from .global_valuation import global_valuation_report
 from .graph import State, build_graph
 from .huijin import (
     HUIJIN_STATE_NAME,
@@ -23,6 +25,9 @@ from .market_analysis import (
     market_analysis_report,
 )
 from .daily_analysis import daily_market_analysis
+from .futures_report import futures_report
+from .industry_momentum import industry_report
+from .margin_analysis import margin_report
 from .models import DataUnavailable
 from .outputs import (
     buffett_report,
@@ -127,6 +132,8 @@ def parser() -> argparse.ArgumentParser:
             "copper-oil-csi300",
             "csi1000-pb",
             "hsi-pb",
+            "margin-balance",
+            "global-valuation",
             "all",
         ),
         default="equity-bond-spread",
@@ -134,6 +141,26 @@ def parser() -> argparse.ArgumentParser:
     )
     analysis.add_argument(
         "--end", type=date.fromisoformat, help="last requested date (default: today in Shanghai)"
+    )
+    analysis.add_argument(
+        "--valuation-file", type=Path, help="use this MSCI snapshot for global-valuation"
+    )
+    industry = subcommands.add_parser(
+        "industry-momentum", help="rank SW level-1 sectors over 5, 10 and 20 trading sessions"
+    )
+    industry.add_argument("--end", type=date.fromisoformat, help="cutoff date (YYYY-MM-DD)")
+    futures = subcommands.add_parser(
+        "futures", help="write the IH/IF/IC/IM position report as HTML"
+    )
+    futures.add_argument(
+        "--date",
+        type=date.fromisoformat,
+        help="ISO 8601 date (default: latest completed session)",
+    )
+    futures.add_argument(
+        "--refresh",
+        action="store_true",
+        help="refetch the report day's CFFEX rankings",
     )
     volume = subcommands.add_parser("volume", help="write a volume chart and CSV")
     volume.add_argument(
@@ -165,6 +192,8 @@ def main(argv: list[str] | None = None) -> int:
                 "copper-oil-csi300": copper_oil_report,
                 "csi1000-pb": csi1000_pb_report,
                 "hsi-pb": hsi_pb_report,
+                "margin-balance": margin_report,
+                "global-valuation": partial(global_valuation_report, snapshot=args.valuation_file),
             }
             charts = tuple(reports) if args.chart == "all" else (args.chart,)
             sections: list[str] | None = [] if args.chart == "all" else None
@@ -210,6 +239,14 @@ def main(argv: list[str] | None = None) -> int:
         service = MarketService(
             store, Providers(transport), args.market_sources, args.history_sources, checkpoints
         )
+        if args.task == "industry-momentum":
+            for path in industry_report(directory, service, transport, now, args.end):
+                print(path.resolve())
+            return 0
+        if args.task == "futures":
+            for path in futures_report(directory, service, now, args.date, args.refresh):
+                print(path.resolve())
+            return 0
         graph = build_graph(service)
         state = State(task=args.task, now=now)
         if args.task == "daily":
@@ -280,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
         LOG.info("Completed %s task", args.task)
         return 0
     except (DataUnavailable, OSError, sqlite3.Error) as error:
-        cli.exit(1, f"Error: {error}\n")
+        cli.exit(1, f"错误：{error}\n")
     finally:
         checkpoint_lock.close()
         transport.close()

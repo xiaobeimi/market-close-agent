@@ -103,9 +103,17 @@ class MarketService:
         cached = self.store.get("snapshot", key)
         if cached is not None and not refresh:
             return cached
-        if day != now.date() or now.time() < CLOSE_READY:
+        if day != now.date():
             raise DataUnavailable(
-                "A live snapshot is available only for today's session from 16:00 Asia/Shanghai"
+                f"{day} 没有本地行情快照。全市场实时快照只能在当天上海时间 16:00 之后拉取，"
+                "不能事后补抓历史行情。请改用已经运行过 daily 并保存了快照的交易日，"
+                "或加上 --date YYYY-MM-DD 重新生成那天的报告。"
+            )
+        if now.time() < CLOSE_READY:
+            raise DataUnavailable(
+                f"今天的收盘行情要等到上海时间 16:00 之后才能拉取。"
+                f"当前是 {now.strftime('%H:%M')}，还没到收盘时间。"
+                "请在 16:00 后再运行 daily；若要查看已保存的历史报告，请使用 --date YYYY-MM-DD。"
             )
         if key not in self.sessions(day, now.date()):
             raise DataUnavailable(f"{day} is not a trading session")

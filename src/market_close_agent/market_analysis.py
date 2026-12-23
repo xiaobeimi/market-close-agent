@@ -1,9 +1,15 @@
 """Standalone charts and commentary for market analysis."""
 
 import json
+import logging
+import os
 import re
+from base64 import b64encode
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from datetime import time as clock_time
+from html import escape
 from io import BytesIO, StringIO
 from pathlib import Path
 from statistics import median
@@ -11,18 +17,31 @@ from statistics import median
 import akshare as ak
 import matplotlib.dates as mdates
 import pandas as pd
+import requests
 from bs4 import BeautifulSoup
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator
 
 from .douyin import chinese_font
-from .models import DataUnavailable
-from .outputs import write_bytes
-from .providers import Requests, numeric
+from .models import DataUnavailable, compact
+from .outputs import RISK_NOTICE, wechat_article_shell, write_bytes
+from .providers import (
+    CSINDEX_INDEX_QUOTE,
+    EASTMONEY_INDEX_HISTORY,
+    EASTMONEY_TREASURY,
+    TENCENT_QUOTE,
+    Requests,
+    numeric,
+    tencent_quotes,
+)
 
+LOG = logging.getLogger(__name__)
 CSI_HISTORY = "https://www.csindex.com.cn/csindex-home/perf/index-perf"
 BOND_HISTORY = "https://yield.chinabond.com.cn/cbweb-pbc-web/pbc/historyQuery"
+EASTMONEY_TREASURY_TOKEN = "894050c76af8597a853f5b408b759f5d"
+INDEX_CLOSE_SYMBOLS = {"000001": "sh000001", "000300": "sh000300", "000852": "sh000852"}
+EASTMONEY_CLOSE_SECIDS = {"000001": "1.000001", "000300": "1.000300", "000852": "1.000852"}
 BOND_SOURCE = "https://yield.chinabond.com.cn/cbweb-pbc-web/pbc/more?locale=cn_zh"
 TITLE = "股债收益性价比（沪深300指数）"
 FORMULA = "100 ÷ 沪深300滚动市盈率 − 中债10年期国债到期收益率（%）"
@@ -76,7 +95,42 @@ def five_years_before(day: date) -> date:
     return day.replace(year=day.year - 5, day=28 if (day.month, day.day) == (2, 29) else day.day)
 
 
-def daily_index_value(
+def _as_date(value: object) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
+def _in_range(day: date, start: date, end: date, *, exclusive_start: bool) -> bool:
+    return (start < day if exclusive_start else start <= day) and day <= end
+
+
+def _merge_missing(
+    values: dict[date, float],
+    extra: dict[date, float],
+    start: date,
+    end: date,
+    *,
+    exclusive_start: bool,
+) -> None:
+    for raw_day, raw_value in extra.items():
+        day = _as_date(raw_day)
+        value = numeric(raw_value)
+        if (
+            value is not None
+            and value > 0
+            and _in_range(day, start, end, exclusive_start=exclusive_start)
+        ):
+            values.setdefault(day, value)
+
+
+def _latest_covers(values: dict[date, float], end: date) -> bool:
+    return bool(values) and max(values) >= end
+
+
+def _csi_index_values(
     transport: Requests, index_code: str, field: str, start: date, end: date
 ) -> dict[date, float]:
     response = transport.get("csindex", CSI_HISTORY, {
@@ -96,13 +150,231 @@ def daily_index_value(
         raise DataUnavailable(f"中证指数 {index_code} 日频数据无法解析：{error}") from error
 
 
-def daily_bond_yield(transport: Requests, start: date, end: date) -> dict[date, float]:
+def _akshare_csi_values(
+    transport: Requests, index_code: str, field: str, start: date, end: date
+) -> dict[date, float]:
+    column = "收盘" if field == "close" else "滚动市盈率"
+
+    def load() -> dict[date, float]:
+        frame = ak.index_hist_csindex(
+            symbol=index_code, start_date=compact(start), end_date=compact(end)
+        )
+        values = {}
+        for raw_day, raw in frame[["日期", column]].itertuples(index=False, name=None):
+            day = _as_date(raw_day)
+            value = numeric(raw)
+            if start < day <= end and value is not None and value > 0:
+                values[day] = value
+        return values
+
+    result = transport.call("csindex", load)
+    if isinstance(result, dict):
+        return result
+    return {}
+
+
+def _closes_from_result(
+    result: object, start: date, end: date
+) -> dict[date, float]:
+    if isinstance(result, dict):
+        return {
+            _as_date(day): close
+            for day, raw in result.items()
+            if (close := numeric(raw)) is not None and close > 0
+            and start < _as_date(day) <= end
+        }
+    if isinstance(result, pd.DataFrame):
+        return _frame_closes(result, start, end)
+    return {}
+
+
+def _frame_closes(frame: pd.DataFrame, start: date, end: date) -> dict[date, float]:
     values = {}
-    while start <= end:
+    for raw_day, raw_close in frame[["date", "close"]].itertuples(index=False, name=None):
+        day = _as_date(raw_day)
+        close = numeric(raw_close)
+        if start < day <= end and close is not None and close > 0:
+            values[day] = close
+    return values
+
+
+def _tencent_daily_closes(
+    transport: Requests, index_code: str, start: date, end: date
+) -> dict[date, float]:
+    symbol = INDEX_CLOSE_SYMBOLS[index_code]
+
+    def load() -> dict[date, float]:
+        frame = ak.index_zh_daily_tx(
+            symbol=symbol, start_date=compact(start), end_date=compact(end)
+        )
+        return _frame_closes(frame, start, end)
+
+    return _closes_from_result(transport.call("tencent", load), start, end)
+
+
+def _sina_daily_closes(
+    transport: Requests, index_code: str, start: date, end: date
+) -> dict[date, float]:
+    symbol = INDEX_CLOSE_SYMBOLS[index_code]
+
+    def load() -> dict[date, float]:
+        return _frame_closes(ak.index_zh_daily_sina(symbol=symbol), start, end)
+
+    return _closes_from_result(transport.call("sina", load), start, end)
+
+
+def _eastmoney_daily_closes(
+    transport: Requests, index_code: str, start: date, end: date
+) -> dict[date, float]:
+    response = transport.get(
+        "eastmoney_index",
+        EASTMONEY_INDEX_HISTORY,
+        {
+            "secid": EASTMONEY_CLOSE_SECIDS[index_code],
+            "fields1": "f1,f2,f3,f4,f5",
+            "fields2": "f51,f52,f53,f54,f55,f56,f57,f58",
+            "klt": "101",
+            "fqt": "0",
+            "beg": compact(start),
+            "end": compact(end),
+            "ut": "7eea3edcaed734bea9cbfc24409ed989",
+        },
+    )
+    try:
+        values = {}
+        for line in response.json()["data"]["klines"]:
+            fields = line.split(",")
+            day = date.fromisoformat(fields[0])
+            close = numeric(fields[2])
+            if start < day <= end and close is not None and close > 0:
+                values[day] = close
+        return values
+    except (ValueError, TypeError, KeyError, IndexError) as error:
+        raise DataUnavailable(f"东方财富 {index_code} 收盘点位无法解析：{error}") from error
+
+
+def _session_close(transport: Requests, index_code: str, end: date) -> dict[date, float]:
+    symbol = INDEX_CLOSE_SYMBOLS.get(index_code)
+    if symbol:
+        try:
+            quotes = tencent_quotes(transport.get("tencent", TENCENT_QUOTE + symbol))
+            fields = quotes.get(symbol)
+            if fields is not None and len(fields) > 32:
+                updated = datetime.strptime(fields[30], "%Y%m%d%H%M%S")
+                close = numeric(fields[3])
+                if (
+                    updated.date() == end
+                    and updated.time() >= clock_time(15)
+                    and close is not None
+                    and close > 0
+                ):
+                    return {end: close}
+        except (DataUnavailable, OSError, ValueError, TypeError, KeyError, AttributeError, IndexError) as error:
+            LOG.warning("Tencent session close unavailable for %s: %s", index_code, error)
+    try:
+        response = transport.get(
+            "csindex", CSINDEX_INDEX_QUOTE, {"indexCode": index_code}
+        )
+        header = response.json()["data"]["intraDayHeader"]
+        observed = date.fromisoformat(header["tradeDate"])
+        quote_time = clock_time.fromisoformat(header["tradeTime"])
+        close = numeric(header["current"])
+        if (
+            observed == end
+            and quote_time >= clock_time(15)
+            and close is not None
+            and close > 0
+        ):
+            return {end: close}
+    except (DataUnavailable, OSError, ValueError, TypeError, KeyError, AttributeError, IndexError) as error:
+        LOG.warning("CSI session close unavailable for %s: %s", index_code, error)
+    return {}
+
+
+def _fill_from_sources(
+    values: dict[date, float],
+    end: date,
+    loaders: list[tuple[str, Callable[[], dict[date, float]]]],
+    start: date,
+    *,
+    exclusive_start: bool,
+) -> dict[date, float]:
+    for name, load in loaders:
+        if _latest_covers(values, end):
+            break
+        try:
+            extra = load()
+        except (DataUnavailable, OSError, ValueError, TypeError, KeyError, AttributeError, IndexError) as error:
+            LOG.warning("%s fallback unavailable: %s", name, error)
+            continue
+        if not isinstance(extra, dict):
+            LOG.warning("%s fallback returned an unexpected payload", name)
+            continue
+        before = len(values)
+        _merge_missing(
+            values, extra, start, end, exclusive_start=exclusive_start
+        )
+        if len(values) > before:
+            LOG.info("Filled %s missing observations from %s", len(values) - before, name)
+    return values
+
+
+def daily_index_value(
+    transport: Requests, index_code: str, field: str, start: date, end: date
+) -> dict[date, float]:
+    values: dict[date, float] = {}
+    primary_error: Exception | None = None
+    try:
+        values = _csi_index_values(transport, index_code, field, start, end)
+    except (DataUnavailable, OSError) as error:
+        primary_error = error
+        LOG.warning("CSI %s %s unavailable: %s", index_code, field, error)
+    if field == "peg" and not _latest_covers(values, end):
+        values = _fill_from_sources(
+            values,
+            end,
+            [("中证指数备用接口", lambda: _akshare_csi_values(
+                transport, index_code, field, start, end
+            ))],
+            start,
+            exclusive_start=True,
+        )
+    if field == "close" and index_code in INDEX_CLOSE_SYMBOLS and not _latest_covers(values, end):
+        values = _fill_from_sources(
+            values,
+            end,
+            [
+                ("腾讯指数日线", lambda: _tencent_daily_closes(
+                    transport, index_code, start, end
+                )),
+                ("新浪指数日线", lambda: _sina_daily_closes(
+                    transport, index_code, start, end
+                )),
+                ("东方财富指数日线", lambda: _eastmoney_daily_closes(
+                    transport, index_code, start, end
+                )),
+                ("当日收盘行情", lambda: _session_close(transport, index_code, end)),
+            ],
+            start,
+            exclusive_start=True,
+        )
+    if values:
+        return values
+    if primary_error is not None:
+        raise DataUnavailable(str(primary_error)) from primary_error
+    return values
+
+
+def _chinabond_yields(
+    transport: Requests, start: date, end: date
+) -> dict[date, float]:
+    values = {}
+    cursor = start
+    while cursor <= end:
         # The public history query accepts at most one year per request.
-        stop = min(end, date(start.year, 12, 31))
+        stop = min(end, date(cursor.year, 12, 31))
         response = transport.get("chinabond", BOND_HISTORY, {
-            "startDate": start.isoformat(), "endDate": stop.isoformat(),
+            "startDate": cursor.isoformat(), "endDate": stop.isoformat(),
             "gjqx": "10", "qxId": "hzsylqx", "locale": "cn_ZH",
         })
         try:
@@ -112,11 +384,72 @@ def daily_bond_yield(transport: Requests, start: date, end: date) -> dict[date, 
             for raw_day, raw_rate in rates.itertuples(index=False, name=None):
                 day = date.fromisoformat(raw_day)
                 rate = numeric(raw_rate)
-                if start <= day <= stop and rate is not None:
+                if cursor <= day <= stop and rate is not None:
                     values[day] = rate
         except (StopIteration, ValueError, TypeError) as error:
-            raise DataUnavailable(f"中债10年国债收益率数据无法解析（{start} 至 {stop}）") from error
-        start = stop + timedelta(days=1)
+            raise DataUnavailable(f"中债10年国债收益率数据无法解析（{cursor} 至 {stop}）") from error
+        cursor = stop + timedelta(days=1)
+    return values
+
+
+def _eastmoney_bond_yields(
+    transport: Requests, start: date, end: date
+) -> dict[date, float]:
+    values = {}
+    page = 1
+    pages = 1
+    while page <= pages:
+        response = transport.get(
+            "eastmoney_treasury",
+            EASTMONEY_TREASURY,
+            {
+                "type": "RPTA_WEB_TREASURYYIELD",
+                "sty": "SOLAR_DATE,EMM00166466",
+                "st": "SOLAR_DATE",
+                "sr": "-1",
+                "token": EASTMONEY_TREASURY_TOKEN,
+                "p": page,
+                "ps": 500,
+                "filter": (
+                    f"(SOLAR_DATE>='{start.isoformat()}')"
+                    f"(SOLAR_DATE<='{end.isoformat()}')"
+                ),
+            },
+        )
+        try:
+            result = response.json()["result"] or {}
+            pages = int(result.get("pages") or 1)
+            for row in result.get("data") or []:
+                day = date.fromisoformat(str(row["SOLAR_DATE"])[:10])
+                rate = numeric(row["EMM00166466"])
+                if start <= day <= end and rate is not None:
+                    values[day] = rate
+        except (ValueError, TypeError, KeyError) as error:
+            raise DataUnavailable(f"东方财富中债10年国债收益率无法解析：{error}") from error
+        page += 1
+    return values
+
+
+def daily_bond_yield(transport: Requests, start: date, end: date) -> dict[date, float]:
+    values: dict[date, float] = {}
+    primary_error: Exception | None = None
+    try:
+        values = _chinabond_yields(transport, start, end)
+    except (DataUnavailable, OSError) as error:
+        primary_error = error
+        LOG.warning("ChinaBond 10y yield unavailable: %s", error)
+    if not _latest_covers(values, end):
+        values = _fill_from_sources(
+            values,
+            end,
+            [("东方财富国债收益率", lambda: _eastmoney_bond_yields(transport, start, end))],
+            start,
+            exclusive_start=False,
+        )
+    if values:
+        return values
+    if primary_error is not None:
+        raise DataUnavailable(str(primary_error)) from primary_error
     return values
 
 
@@ -129,7 +462,7 @@ def spread_history(transport: Requests, end: date) -> list[SpreadPoint]:
     closes = daily_index_value(transport, "000001", "close", start, end)
     if not closes:
         raise DataUnavailable("中证指数未返回上证指数收盘点位")
-    yields = daily_bond_yield(transport, min(pe), max(pe))
+    yields = daily_bond_yield(transport, min(pe), end)
     days = sorted(pe.keys() & yields.keys() & closes.keys())
     if not days or days[0] > ten_years_before(days[-1]) + timedelta(days=10):
         raise DataUnavailable("沪深300估值、中债收益率与上证指数的共同日期不足以绘制近10年走势")
@@ -137,13 +470,127 @@ def spread_history(transport: Requests, end: date) -> list[SpreadPoint]:
     return [SpreadPoint(day, pe[day], yields[day], closes[day]) for day in days if day >= cutoff]
 
 
-def spread_commentary(points: list[SpreadPoint]) -> str:
+def spread_insight_facts(points: list[SpreadPoint]) -> dict[str, object]:
+    latest = points[-1]
+    spreads = [point.spread for point in points]
+    middle = median(spreads)
+    rank = sum(value <= latest.spread for value in spreads) / len(spreads)
+    if rank >= 0.8:
+        position = "历史偏高区间"
+    elif rank >= 0.6:
+        position = "历史中高区间"
+    elif rank >= 0.4:
+        position = "历史中部区间"
+    elif rank >= 0.2:
+        position = "历史中低区间"
+    else:
+        position = "历史偏低区间"
+    return {
+        "date": latest.day.isoformat(),
+        "spread_pct_points": round(latest.spread, 2),
+        "ten_year_median_pct_points": round(middle, 2),
+        "gap_to_median_pct_points": round(latest.spread - middle, 2),
+        "ten_year_percentile": round(rank * 100, 1),
+        "position": position,
+        "csi300_pe_ttm": round(latest.pe, 2),
+        "csi300_earnings_yield_pct": round(latest.earnings_yield, 2),
+        "china_10y_yield_pct": round(latest.bond_yield, 2),
+        "sample_start": points[0].day.isoformat(),
+        "sample_days": len(points),
+    }
+
+
+def local_spread_insight(points: list[SpreadPoint]) -> dict[str, object]:
+    facts = spread_insight_facts(points)
+    spread = facts["spread_pct_points"]
+    middle = facts["ten_year_median_pct_points"]
+    gap = facts["gap_to_median_pct_points"]
+    percentile = facts["ten_year_percentile"]
+    position = facts["position"]
+    if gap == 0:
+        comparison = "与近10年中位数持平"
+    else:
+        comparison = f"较近10年中位数{'高' if gap > 0 else '低'} {abs(gap):.2f} 个百分点"
+    text = (
+        f"当前股债收益差为 {spread:.2f} 个百分点，位于近10年 {percentile:.1f}% 分位，"
+        f"{comparison}，处于{position}。"
+        "收益差越高，代表股票盈利收益率相对长期国债收益率的补偿越充足；"
+        "该指标同时受企业盈利、无风险利率和风险偏好影响，不能单独作为投资决策依据。"
+    )
+    return {
+        "label": "量化位置解读",
+        "meta": "按近10年日频分位与中位数规则生成",
+        "text": text,
+        "is_llm": False,
+        "facts": facts,
+    }
+
+
+def llm_spread_insight(points: list[SpreadPoint]) -> dict[str, object]:
+    local = local_spread_insight(points)
+    api_key = os.getenv("MARKET_CLOSE_LLM_API_KEY") or os.getenv("OPENAI_API_KEY")
+    model = os.getenv("MARKET_CLOSE_LLM_MODEL") or os.getenv("OPENAI_MODEL")
+    if not api_key or not model:
+        return local
+    base_url = os.getenv("MARKET_CLOSE_LLM_BASE_URL", "https://api.openai.com/v1")
+    instructions = (
+        "你是谨慎的中文市场分析助手。只能使用用户提供的股债收益差指标，"
+        "说明当前处于历史什么位置、相对中位数如何、股票相对债券的估值吸引力偏强、中性还是偏弱。"
+        "输出两段简洁中文正文，不使用标题、列表或 Markdown，不超过220个汉字。"
+        "不得给出买入、卖出、满仓、清仓、抄底等交易指令，不得预测确定收益，不得编造数据。"
+    )
+    user_input = json.dumps(local["facts"], ensure_ascii=False)
+    try:
+        response = requests.post(
+            f"{base_url.rstrip('/')}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": instructions},
+                    {"role": "user", "content": user_input},
+                ],
+            },
+            timeout=(5, 20),
+        )
+        response.raise_for_status()
+        content = response.json()["choices"][0]["message"]["content"].strip()
+        if not 20 <= len(content) <= 600:
+            raise ValueError("模型解读长度不符合要求")
+        prohibited = ("建议买入", "建议卖出", "满仓", "清仓", "抄底", "稳赚", "保证收益", "必涨", "必跌")
+        if any(phrase in content for phrase in prohibited):
+            raise ValueError("模型解读包含交易指令")
+        return {
+            **local,
+            "label": "模型解读",
+            "meta": f"由 {model} 根据当日股债收益差指标生成",
+            "text": content,
+            "is_llm": True,
+        }
+    except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+        logging.getLogger(__name__).warning("股债收益差模型解读不可用，改用量化解读：%s", error)
+        return local
+
+
+def spread_commentary(
+    points: list[SpreadPoint], insight: dict[str, object] | None = None
+) -> str:
     latest = points[-1]
     middle = median(p.spread for p in points)
     gap = latest.spread - middle
     comparison = "与历史中位数持平" if round(gap, 2) == 0 else (
         f"比历史中位数{'高' if gap > 0 else '低'} {abs(gap):.2f} 个百分点"
     )
+    insight_section = ""
+    if insight is not None:
+        insight_section = (
+            f"\n## {insight['label']}\n\n"
+            f"{insight['text']}\n\n"
+            f"_{insight['meta']}。_\n"
+        )
     return (
         f"# {TITLE}\n\n"
         f"截至 **{latest.day}**，沪深300滚动市盈率为 **{latest.pe:.2f} 倍**，"
@@ -152,6 +599,7 @@ def spread_commentary(points: list[SpreadPoint]) -> str:
         f"同日上证指数收于 **{latest.shanghai_close:,.2f} 点**。\n\n"
         f"在 {points[0].day} 至 {latest.day} 的 {len(points):,} 个共同交易日中，"
         f"股债收益差的中位数为 {middle:.2f} 个百分点，最新值{comparison}。\n\n"
+        f"{insight_section}"
         f"计算口径：{FORMULA}。图中上证指数采用日收盘点位，三条原始序列按交易日匹配。"
         "盈利收益率由市盈率倒数换算，仅供估值比较。\n\n"
         f"数据来源：[中证指数](https://www.csindex.com.cn/#/indices/family/detail?indexCode=000300)"
@@ -224,6 +672,85 @@ def spread_chart(points: list[SpreadPoint]) -> bytes:
     return output.getvalue()
 
 
+def spread_report_html(
+    points: list[SpreadPoint], insight: dict[str, object] | None = None
+) -> str:
+    from .daily_analysis import daily_analysis_png, series
+
+    latest = points[-1]
+    days = [point.day for point in points]
+    middle = median(point.spread for point in points)
+    gap = latest.spread - middle
+    comparison = "与近10年中位数持平" if round(gap, 2) == 0 else (
+        f"较近10年中位数{'高' if gap > 0 else '低'} {abs(gap):.2f} 个百分点"
+    )
+    chart = daily_analysis_png({
+        "title": TITLE,
+        "primary": series("股债收益差", "百分点", days, [p.spread for p in points]),
+        "secondary": series("上证指数", "点", days, [p.shanghai_close for p in points]),
+        "levels": [{"label": "近10年中位数", "value": middle}],
+    })
+    chart_html = (
+        '<img style="display:block;width:100%;height:auto;border-radius:12px;" '
+        f'src="data:image/png;base64,{b64encode(chart).decode("ascii")}" '
+        f'alt="{escape(TITLE)}近10年走势">'
+        if chart else ""
+    )
+    insight_html = ""
+    if insight is not None:
+        paragraphs = "".join(
+            f'<p style="margin:0 0 10px;">{escape(paragraph.strip())}</p>'
+            for paragraph in str(insight["text"]).splitlines()
+            if paragraph.strip()
+        )
+        insight_html = f"""<h2 style="margin:22px 0 8px;font-size:18px;">{escape(str(insight['label']))}</h2>
+  <p style="margin:0 0 10px;font-size:12px;color:#5d6670;">{escape(str(insight['meta']))}。</p>
+  {paragraphs}
+  <p style="margin:0 0 18px;padding:12px 14px;background:#f3f7fc;border-radius:10px;color:#526071;font-size:13px;">以上内容仅依据股债收益差的历史分位和相对中位数生成，用于理解估值位置，不构成投资建议。</p>"""
+    article = f"""<div id="article" style="max-width:760px;margin:auto;padding:28px 22px;background:#fff;box-sizing:border-box;color:#20242a;font-family:system-ui,-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;line-height:1.75;">
+  <p style="margin:0 0 8px;color:#1761C1;font-size:13px;font-weight:700;">{latest.day} · 每日估值观察</p>
+  <h1 style="margin:0 0 10px;font-size:28px;line-height:1.3;">{escape(TITLE)}</h1>
+  <p style="margin:0 0 20px;font-size:14px;color:#5d6670;">股债收益差用于衡量股票盈利收益率相对长期国债收益率的性价比。</p>
+  <table role="presentation" style="width:100%;border-collapse:separate;border-spacing:10px;margin:0 -10px 12px;">
+    <tr>
+      <td style="width:50%;padding:14px 16px;background:#eef5ff;border-radius:12px;vertical-align:top;">
+        <div style="font-size:13px;color:#526071;">最新股债收益差</div>
+        <div style="margin-top:4px;font-size:28px;line-height:1.25;font-weight:700;color:#1761C1;">{latest.spread:.2f}<span style="margin-left:4px;font-size:13px;font-weight:500;">个百分点</span></div>
+        <div style="margin-top:4px;font-size:12px;color:#526071;">{escape(comparison)}</div>
+      </td>
+      <td style="width:50%;padding:14px 16px;background:#f5f7fa;border-radius:12px;vertical-align:top;">
+        <div style="font-size:13px;color:#526071;">沪深300盈利收益率</div>
+        <div style="margin-top:4px;font-size:28px;line-height:1.25;font-weight:700;">{latest.earnings_yield:.2f}%</div>
+        <div style="margin-top:4px;font-size:12px;color:#526071;">滚动市盈率 {latest.pe:.2f} 倍</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="width:50%;padding:14px 16px;background:#f5f7fa;border-radius:12px;vertical-align:top;">
+        <div style="font-size:13px;color:#526071;">中债10年期国债收益率</div>
+        <div style="margin-top:4px;font-size:28px;line-height:1.25;font-weight:700;">{latest.bond_yield:.2f}%</div>
+        <div style="margin-top:4px;font-size:12px;color:#526071;">长期无风险收益率参照</div>
+      </td>
+      <td style="width:50%;padding:14px 16px;background:#fff6e8;border-radius:12px;vertical-align:top;">
+        <div style="font-size:13px;color:#76501b;">上证指数收盘</div>
+        <div style="margin-top:4px;font-size:28px;line-height:1.25;font-weight:700;color:#996011;">{latest.shanghai_close:,.2f}<span style="margin-left:4px;font-size:13px;font-weight:500;">点</span></div>
+        <div style="margin-top:4px;font-size:12px;color:#76501b;">同日收盘点位</div>
+      </td>
+    </tr>
+  </table>
+  <p style="margin:12px 0 18px;">截至 <strong>{latest.day}</strong>，沪深300滚动市盈率为 <strong>{latest.pe:.2f} 倍</strong>，对应盈利收益率 <strong>{latest.earnings_yield:.2f}%</strong>；同期中债10年期国债收益率为 <strong>{latest.bond_yield:.2f}%</strong>，两者相差 <strong>{latest.spread:.2f} 个百分点</strong>。在 {points[0].day} 至 {latest.day} 的 {len(points):,} 个共同交易日中，收益差中位数为 <strong>{middle:.2f} 个百分点</strong>。</p>
+  {chart_html}
+  <p style="margin:8px 0 22px;font-size:13px;color:#5d6670;">蓝线为股债收益差（左轴，百分点），橙线为上证指数收盘点位（右轴，点），虚线为近10年中位数。</p>
+  {insight_html}
+  <h2 style="margin:22px 0 8px;font-size:18px;">计算口径</h2>
+  <p style="margin:0 0 8px;">{escape(FORMULA)}。</p>
+  <p style="margin:0 0 18px;font-size:13px;color:#5d6670;">盈利收益率由滚动市盈率的倒数换算；沪深300估值、上证指数收盘点位和中债收益率按交易日匹配，仅保留三条序列都有数据的日期。收益差越高，代表股票盈利收益率相对国债收益率的补偿越高，不代表未来收益。</p>
+  <h2 style="margin:22px 0 8px;font-size:18px;">数据来源</h2>
+  <p style="margin:0 0 18px;font-size:13px;color:#5d6670;"><a href="https://www.csindex.com.cn/#/indices/family/detail?indexCode=000300" style="color:#1761C1;">中证指数</a>：沪深300滚动市盈率与上证指数收盘点位；<a href="{BOND_SOURCE}" style="color:#1761C1;">中国债券信息网</a>：中债10年期国债收益率。</p>
+  <p style="margin:22px 0 0;padding:12px 14px;background:#fff6e5;border-radius:10px;color:#6b4a10;font-size:13px;">{escape(RISK_NOTICE.strip("*"))}</p>
+</div>"""
+    return wechat_article_shell(f"{latest.day} {TITLE}", article)
+
+
 def write_analysis_summary(path: Path, text: str, sections: list[str] | None) -> list[Path]:
     if sections is not None:
         sections.append(text.rstrip())
@@ -236,10 +763,18 @@ def market_analysis_report(
     directory: Path, transport: Requests, end: date, *, sections: list[str] | None = None
 ) -> list[Path]:
     points = spread_history(transport, end)
+    insight = llm_spread_insight(points)
     stem = f"equity-bond-spread-{points[-1].day}"
-    chart, text = directory / f"{stem}.png", directory / f"{stem}.md"
+    chart = directory / f"{stem}.png"
+    text = directory / f"{stem}.md"
+    html_path = directory / f"{stem}.html"
     write_bytes(chart, spread_chart(points))
-    return [chart, *write_analysis_summary(text, spread_commentary(points), sections)]
+    write_bytes(html_path, spread_report_html(points, insight).encode())
+    return [
+        chart,
+        *write_analysis_summary(text, spread_commentary(points, insight), sections),
+        html_path,
+    ]
 
 
 def foreign_futures_history(

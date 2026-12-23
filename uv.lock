@@ -980,6 +980,7 @@ dependencies = [
     { name = "langgraph" },
     { name = "matplotlib" },
     { name = "pandas-stubs" },
+    { name = "pillow" },
     { name = "requests" },
 ]
 
@@ -989,6 +990,7 @@ requires-dist = [
     { name = "langgraph", specifier = ">=1,<2" },
     { name = "matplotlib", specifier = ">=3.10,<4" },
     { name = "pandas-stubs", specifier = "~=3.1.2" },
+    { name = "pillow", specifier = ">=11" },
     { name = "requests", specifier = ">=2.32,<3" },
 ]
 

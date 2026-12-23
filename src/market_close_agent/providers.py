@@ -17,7 +17,13 @@ import requests
 from akshare.exceptions import AkshareException, RateLimitError
 
 from .benchmarks import EASTMONEY_INDEX_SECIDS, ETF_CODES, TENCENT_INDEX_SYMBOLS
-from .cffex import VARIETIES, RankPosition, aggregate_positions, parse_position_rank
+from .cffex import (
+    VARIETIES,
+    RankPosition,
+    aggregate_positions,
+    parse_position_rank,
+    parse_rank_table,
+)
 from .models import (
     SHANGHAI,
     Bar,
@@ -871,10 +877,25 @@ class Providers:
         return aggregate_positions(ranks)
 
     def futures_ranks(self, day: date, variety: str) -> list[RankPosition]:
-        response = self.transport.get(
-            "cffex", CFFEX_RANK.format(day=day, variety=variety)
-        )
-        return parse_position_rank(response.content, day, variety)
+        try:
+            response = self.transport.get(
+                "cffex", CFFEX_RANK.format(day=day, variety=variety)
+            )
+            return parse_position_rank(response.content, day, variety)
+        except DataUnavailable as error:
+            LOG.warning("CFFEX CSV ranks unavailable for %s %s: %s", day, variety, error)
+            try:
+                frame = self.transport.call(
+                    "cffex",
+                    lambda: ak.futures_rank_table_cffex(
+                        date=compact(day), symbols=variety
+                    ),
+                )
+                return parse_rank_table(frame, day, variety)
+            except DataUnavailable as fallback_error:
+                raise DataUnavailable(
+                    f"{error}；备用排名表也不可用：{fallback_error}"
+                ) from fallback_error
 
     def index_dividend_yield(self, code: str, day: date) -> float | None:
         # 中证的股息率文件不覆盖创业板指，避免每次请求已确认不存在的文件。

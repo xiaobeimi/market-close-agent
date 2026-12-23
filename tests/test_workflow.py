@@ -398,6 +398,16 @@ class WorkflowTest(unittest.TestCase):
         positions = aggregate_positions(
             [RankPosition("中信期货(代客)", 8, 1, "机构甲", 10, 2)]
         )
+        historical = aggregate_positions(
+            [
+                RankPosition("中信期货", 8, 1, "机构甲", 10, 2),
+                RankPosition("中信期货(经纪)", 3, 0, "中信建投", 4, 1),
+            ]
+        )
+        self.assertEqual(11, historical[0]["long"])
+        self.assertEqual(0, historical[0]["short"])
+        self.assertEqual(0, historical[1]["long"])
+        self.assertEqual(14, historical[1]["short"])
         history = [
             {
                 "trade_date": day,
@@ -1154,6 +1164,27 @@ class WorkflowTest(unittest.TestCase):
         with self.assertRaisesRegex(DataUnavailable, "unexpected position rank date"):
             parse_position_rank(content, date(2026, 12, 3), "IF")
 
+    def test_futures_ranks_fall_back_when_csv_is_unpublished(self):
+        transport = Mock(spec=Requests)
+        response = Mock()
+        response.content = "<html>网页错误</html>".encode("gbk")
+        transport.get.return_value = response
+        transport.call.side_effect = lambda _source, operation: [{
+            "symbol": "IF2612",
+            "variety": "IF",
+            "rank": 1,
+            "long_party_name": "中信期货(代客)",
+            "long_open_interest": 10,
+            "long_open_interest_chg": 1,
+            "short_party_name": "机构甲",
+            "short_open_interest": 8,
+            "short_open_interest_chg": -1,
+        }]
+        ranks = Providers(transport).futures_ranks(self.today, "IF")
+        self.assertEqual(1, len(ranks))
+        self.assertEqual("中信期货(代客)", ranks[0].long_member)
+        self.assertEqual("cffex", transport.call.call_args.args[0])
+
     def test_microcaps_rank_by_total_market_cap(self):
         rows = [
             quote(
@@ -1380,9 +1411,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual([1, 2], [call.args[0] for call in sleep.call_args_list])
 
     def test_intraday_and_historical_cache_misses_skip_market_requests(self):
-        with self.assertRaises(DataUnavailable):
+        with self.assertRaisesRegex(DataUnavailable, "还没到收盘时间"):
             self.service.snapshot(self.today, self.now.replace(hour=14), False)
-        with self.assertRaises(DataUnavailable):
+        with self.assertRaisesRegex(DataUnavailable, "没有本地行情快照"):
             self.service.snapshot(date(2026, 12, 3), self.now, False)
         self.providers.market.assert_not_called()
 

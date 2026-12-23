@@ -637,11 +637,11 @@ def huijin_report(directory: Path, report: dict[str, Any]) -> list[Path]:
     {morning_huijin_html(report["report_date"], report.get("huijin_waterline"))}
     {huijin_trends_html(report.get("huijin_trends", []))}
     <p style="margin:26px 0 0;padding-top:16px;border-top:1px solid #e1e5e9;color:#8a929b;font-size:12px;">
-      数据来源：上海证券交易所、深圳证券交易所公开ETF份额数据。行情与份额可能因交易所发布时间不同而存在一个交易日的滞后。
+      数据来源：上海证券交易所、深圳证券交易所每日夜间公开的ETF份额数据。
     </p>
     <p style="margin:16px 0 0;color:#334155;">{escape(HUIJIN_CLOSING_NOTE)}</p>
     <div style="padding:13px 16px;background:#fff8e6;border-left:4px solid #c58b2a;color:#6b4a10;font-size:14px;margin-top:24px;">
-      <strong>股市有风险，投资需谨慎。</strong>本文仅作为自己对市场理解的记录，不构成任何投资建议。投资者应自行承担投资风险。
+      <strong>股市有风险，投资需谨慎。</strong>本文仅提供客观数据参考，不构成任何投资建议。
     </div>
   </div>"""
     html = wechat_article_shell(

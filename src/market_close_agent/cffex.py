@@ -16,6 +16,11 @@ FUTURES_INDEX_CODES = {
 VARIETIES = tuple(FUTURES_INDEX_CODES)
 CITIC_MEMBER = "中信期货"
 CITIC_CLIENT = "中信期货(代客)"
+CITIC_CLIENT_NAMES = {CITIC_MEMBER, "中信期货(经纪)", CITIC_CLIENT}
+
+
+def is_citic_futures(member: str) -> bool:
+    return member in CITIC_CLIENT_NAMES
 
 
 class RankPosition(NamedTuple):
@@ -33,7 +38,7 @@ def parse_position_rank(content: bytes, day: date, variety: str) -> list[RankPos
         reader = csv.reader(io.StringIO(content.decode("gbk")))
         header = next(reader, [])
         if header[:3] != ["交易日", "合约", "排名"]:
-            raise ValueError("position rank CSV header is missing")
+            raise ValueError("中金所持仓排名文件尚未公布或格式无效")
         next(reader, None)
         for raw in reader:
             if not raw:
@@ -73,7 +78,48 @@ def parse_position_rank(content: bytes, day: date, variety: str) -> list[RankPos
         raise ValueError("no active contracts with published positions")
     except (ValueError, IndexError, csv.Error) as error:
         raise DataUnavailable(
-            f"CFFEX {variety} ranks unavailable for {day}: {error}"
+            f"中金所 {variety} {day} 持仓排名不可用：{error}"
+        ) from error
+
+
+def parse_rank_table(frame: Any, day: date, variety: str) -> list[RankPosition]:
+    contracts: dict[str, dict[int, RankPosition]] = {}
+    try:
+        rows = frame.to_dict("records") if hasattr(frame, "to_dict") else list(frame)
+        for row in rows:
+            if str(row.get("variety", "")).upper() != variety:
+                continue
+            symbol = str(row["symbol"]).strip()
+            rank_number = int(row["rank"])
+            if not 1 <= rank_number <= 20:
+                continue
+            if not re.fullmatch(rf"{variety}\d{{2}}(?:0[1-9]|1[0-2])", symbol):
+                raise ValueError("unexpected position rank date or contract")
+            if symbol[2:] < day.strftime("%y%m"):
+                continue
+            positions = contracts.setdefault(symbol, {})
+            if rank_number in positions:
+                raise ValueError(f"duplicate rank for {symbol}")
+            positions[rank_number] = RankPosition(
+                str(row["long_party_name"]).replace("（", "(").replace("）", ")"),
+                int(row["long_open_interest"] or 0),
+                int(row["long_open_interest_chg"] or 0),
+                str(row["short_party_name"]).replace("（", "(").replace("）", ")"),
+                int(row["short_open_interest"] or 0),
+                int(row["short_open_interest_chg"] or 0),
+            )
+        active = []
+        for symbol, positions in contracts.items():
+            if set(positions) != set(range(1, len(positions) + 1)):
+                raise ValueError(f"incomplete ranks for {symbol}")
+            if any(row.long_hands or row.short_hands for row in positions.values()):
+                active.extend(positions.values())
+        if active:
+            return active
+        raise ValueError("中金所持仓排名文件尚未公布或格式无效")
+    except (ValueError, TypeError, KeyError) as error:
+        raise DataUnavailable(
+            f"中金所 {variety} {day} 持仓排名不可用：{error}"
         ) from error
 
 
@@ -99,7 +145,7 @@ def aggregate_positions(ranks: list[RankPosition]) -> list[dict[str, str | int]]
             ("long", row.long_member, row.long_hands, row.long_change),
             ("short", row.short_member, row.short_hands, row.short_change),
         ):
-            if member == CITIC_CLIENT:
+            if is_citic_futures(member):
                 group = groups[0]
             elif member and not member.startswith(CITIC_MEMBER):
                 group = groups[1]

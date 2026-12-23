@@ -1,0 +1,95 @@
+{
+  "as_of": "2026-11-30",
+  "indexes": {
+    "106745": {
+      "pe": 12.68,
+      "forward_pe": 10.2,
+      "pb": 2.03,
+      "dividend_yield": 3.21
+    },
+    "106747": {
+      "pe": 22.81,
+      "forward_pe": 18.53,
+      "pb": 4.12,
+      "dividend_yield": 1.5
+    },
+    "106748": {
+      "pe": 23.06,
+      "forward_pe": 20.1,
+      "pb": 3.68,
+      "dividend_yield": 1.09
+    },
+    "106750": {
+      "pe": 23.88,
+      "forward_pe": 18.79,
+      "pb": 5.16,
+      "dividend_yield": 1.61
+    },
+    "106751": {
+      "pe": 13.89,
+      "forward_pe": 12.36,
+      "pb": 1.91,
+      "dividend_yield": 2.71
+    },
+    "106752": {
+      "pe": 23.73,
+      "forward_pe": 12.96,
+      "pb": 8.11,
+      "dividend_yield": 0.73
+    },
+    "106753": {
+      "pe": 17.02,
+      "forward_pe": 16.58,
+      "pb": 3.64,
+      "dividend_yield": 1.14
+    },
+    "133333": {
+      "pe": 17.74,
+      "forward_pe": 12.63,
+      "pb": 1.84,
+      "dividend_yield": 2.23
+    },
+    "891800": {
+      "pe": 12.05,
+      "forward_pe": 8.06,
+      "pb": 2.09,
+      "dividend_yield": 2.3
+    },
+    "892400": {
+      "pe": 19.52,
+      "forward_pe": 14.8,
+      "pb": 3.56,
+      "dividend_yield": 1.66
+    },
+    "934400": {
+      "pe": 14.16,
+      "forward_pe": 13.81,
+      "pb": 1.23,
+      "dividend_yield": 3.82
+    },
+    "935600": {
+      "pe": 23.74,
+      "forward_pe": 20.44,
+      "pb": 3.35,
+      "dividend_yield": 1.21
+    },
+    "939200": {
+      "pe": 18,
+      "forward_pe": 13.84,
+      "pb": 1.87,
+      "dividend_yield": 2.03
+    },
+    "984000": {
+      "pe": 23.13,
+      "forward_pe": 17.68,
+      "pb": 5.27,
+      "dividend_yield": 1.16
+    },
+    "990500": {
+      "pe": 16.56,
+      "forward_pe": 13.75,
+      "pb": 2.47,
+      "dividend_yield": 2.91
+    }
+  }
+}
