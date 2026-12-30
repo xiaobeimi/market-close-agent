@@ -275,26 +275,35 @@ class CopperOilAnalysisTest(unittest.TestCase):
         self.assertIn("上一可用交易日（2026-12-16）", fallback["markdown"])
 
     def test_daily_archives_analysis_and_embeds_chart_before_risk_notice(self):
-        titles = ["股债收益性价比（沪深300指数）", "中证1000市净率走势", "恒生指数PB分位", "铜油比与沪深300"]
+        # Seven-module daily: ERP / margin / copper-oil analyses come
+        # from daily_modules and each embeds one chart.
+        modules = {
+            "erp": "股债性价比（沪深300）",
+            "margin": "两融余额占流通市值比",
+            "copper_oil": "铜油比与沪深300",
+        }
         report = {
             "trade_date": "2026-12-15", "previous_session": None,
             "closing_limits": None, "watchlist": [],
             "metrics": {"total_turnover_cny": None, "missing_turnover": 0,
                         "advancing": 0, "declining": 0, "unchanged": 0,
                         "median_return_pct": None},
-            "market_analysis": [
-                {"title": title, "markdown": f"# {title}\n\n截至 **2026-12-14**，摘要。",
-                 "primary": series("指标", "倍", [date(2026, 12, 13), date(2026, 12, 14)], [1, 2])}
-                for title in titles
-            ],
+            "daily_modules": {
+                key: {"title": title,
+                      "markdown": f"# {title}\n\n截至 **2026-12-14**，摘要。",
+                      "primary": series("指标", "倍",
+                                        [date(2026, 12, 13),
+                                         date(2026, 12, 14)], [1, 2])}
+                for key, title in modules.items()
+            },
         }
         with TemporaryDirectory() as directory:
             paths = daily_report(Path(directory), report)
             self.assertEqual({".json", ".md", ".html"}, {path.suffix for path in Path(directory).iterdir()})
             self.assertEqual(report, json.loads(paths[0].read_text()))
             markdown, html = paths[1].read_text(), paths[2].read_text()
-        self.assertEqual(4, html.count('src="data:image/png;base64,'))
-        for title in titles:
+        self.assertEqual(3, html.count('src="data:image/png;base64,'))
+        for title in modules.values():
             self.assertIn(f"### {title}", markdown)
             self.assertIn(f'alt="{title}"', html)
             self.assertLess(html.index(f'alt="{title}"'), html.index("股市有风险"))

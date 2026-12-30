@@ -1,8 +1,11 @@
+import http.client
 import json
 import logging
 import math
 import random
 import re
+import socket
+import ssl
 import time
 from collections.abc import Callable
 from datetime import date, datetime
@@ -10,6 +13,7 @@ from datetime import time as clock_time
 from html import unescape
 from hashlib import md5
 from typing import Any, TypeVar
+from urllib.parse import urlencode, urlparse
 from zipfile import BadZipFile
 
 import akshare as ak
@@ -61,13 +65,126 @@ HISTORY_SOURCES = ("sina", "tencent", "eastmoney")
 ANCHORS = ("sh600519", "sz000001")
 RETRYABLE_STATUS = frozenset({500, 502, 503, 504})
 MAX_HTTP_ATTEMPTS = 3
+DEFAULT_TIMEOUT = (8, 20)
+SSE_TIMEOUT = (20, 30)
 LOG = logging.getLogger(__name__)
 
 
 class RetryableHTTPError(RuntimeError):
-    def __init__(self, error: requests.HTTPError):
+    def __init__(self, error: Exception):
         super().__init__(str(error))
         self.error = error
+
+
+def request_timeout(source: str) -> tuple[int, int]:
+    return SSE_TIMEOUT if source in {"sse", "szse"} else DEFAULT_TIMEOUT
+
+
+FAKE_IP_PREFIXES = ("198.18.", "198.19.")
+PUBLIC_IP_CACHE: dict[str, list[str]] = {}
+
+
+def resolved_ip(host: str) -> str | None:
+    try:
+        return socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)[0][4][0]
+    except OSError:
+        return None
+
+
+def uses_fake_ip(host: str) -> bool:
+    ip = resolved_ip(host) or ""
+    return ip.startswith(FAKE_IP_PREFIXES)
+
+
+def resolve_public_ipv4(host: str) -> list[str]:
+    cached = PUBLIC_IP_CACHE.get(host)
+    if cached:
+        return list(cached)
+    addresses: list[str] = []
+    resolvers = (
+        ("https://dns.google/resolve", {"name": host, "type": "A"}, None),
+        (
+            "https://cloudflare-dns.com/dns-query",
+            {"name": host, "type": "A"},
+            {"accept": "application/dns-json"},
+        ),
+        ("https://dns.alidns.com/resolve", {"name": host, "type": "1"}, None),
+        (
+            "https://doh.pub/dns-query",
+            {"name": host, "type": "A"},
+            {"accept": "application/dns-json"},
+        ),
+    )
+    for url, params, headers in resolvers:
+        try:
+            response = requests.get(
+                url, params=params, headers=headers, timeout=DEFAULT_TIMEOUT
+            )
+            response.raise_for_status()
+            answers = response.json().get("Answer") or []
+        except (requests.RequestException, ValueError, TypeError):
+            continue
+        for item in answers:
+            value = str(item.get("data") or "")
+            if (
+                item.get("type") == 1
+                and value
+                and not value.startswith(FAKE_IP_PREFIXES)
+                and value not in addresses
+            ):
+                addresses.append(value)
+    if not addresses:
+        raise DataUnavailable(f"{host} 公共DNS没有返回可用地址")
+    PUBLIC_IP_CACHE[host] = addresses
+    return list(addresses)
+
+
+def get_via_real_ip(
+    url: str,
+    params: dict[str, Any] | None,
+    headers: dict[str, str] | None,
+    timeout: tuple[int, int],
+) -> requests.Response:
+    parsed = urlparse(url)
+    host = parsed.hostname
+    if not host:
+        raise DataUnavailable(f"无法解析请求地址：{url}")
+    query = urlencode(params or {}, doseq=True)
+    path = parsed.path or "/"
+    if query:
+        path = f"{path}?{query}"
+    request_headers = {"Host": host, "Connection": "close"}
+    if headers:
+        request_headers.update(headers)
+    last_error: Exception | None = None
+    for ip in resolve_public_ipv4(host):
+        connection = None
+        try:
+            sock = socket.create_connection((ip, parsed.port or 443), timeout[0])
+            context = ssl.create_default_context()
+            wrapped = context.wrap_socket(sock, server_hostname=host)
+            connection = http.client.HTTPSConnection(host, timeout=timeout[1])
+            connection.sock = wrapped
+            connection.request("GET", path, headers=request_headers)
+            raw = connection.getresponse()
+            body = raw.read()
+            status = raw.status
+            raw_headers = raw.getheaders()
+        except OSError as error:
+            last_error = error
+            PUBLIC_IP_CACHE.pop(host, None)
+            continue
+        finally:
+            if connection is not None:
+                connection.close()
+        response = requests.Response()
+        response.status_code = status
+        response._content = body
+        response.url = url if not query else f"{url}?{query}"
+        response.headers = requests.structures.CaseInsensitiveDict(raw_headers)
+        response.encoding = "utf-8"
+        return response
+    raise DataUnavailable(f"{host} 直连失败：{last_error}")
 
 
 class Requests:
@@ -152,7 +269,12 @@ class Requests:
             if source in EASTMONEY_SOURCES:
                 # The push2 servers may disconnect without returning an HTTP status when throttled.
                 self.cool_down(source)
-            raise DataUnavailable(f"{source}: {error}") from error
+                raise DataUnavailable(f"{source}: {error}") from error
+            raise RetryableHTTPError(error) from error
+        except requests.Timeout as error:
+            raise RetryableHTTPError(error) from error
+        except OSError as error:
+            raise RetryableHTTPError(error) from error
         except (
             AkshareException,
             requests.RequestException,
@@ -174,8 +296,41 @@ class Requests:
         headers: dict[str, str] | None = None,
     ) -> requests.Response:
         def send() -> requests.Response:
-            response = self.session.get(
-                url, params=params, headers=headers, timeout=(8, 20)
+            host = urlparse(url).hostname or ""
+            timeout = request_timeout(source)
+            if source == "szse" and uses_fake_ip(host):
+                response = get_via_real_ip(url, params, headers, timeout)
+            else:
+                response = self.session.get(
+                    url, params=params, headers=headers, timeout=timeout
+                )
+            response.raise_for_status()
+            return response
+
+        return self.call(source, send)
+
+    def post_form(
+        self, source: str, url: str, fields: dict[str, str], headers: dict[str, str],
+    ) -> requests.Response:
+        def send() -> requests.Response:
+            response = self.session.post(
+                url, data=fields, headers=headers, timeout=request_timeout(source)
+            )
+            response.raise_for_status()
+            return response
+
+        return self.call(source, send)
+
+    def post(
+        self,
+        source: str,
+        url: str,
+        payload: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> requests.Response:
+        def send() -> requests.Response:
+            response = self.session.post(
+                url, json=payload, headers=headers, timeout=request_timeout(source)
             )
             response.raise_for_status()
             return response
@@ -898,8 +1053,9 @@ class Providers:
                 ) from fallback_error
 
     def index_dividend_yield(self, code: str, day: date) -> float | None:
-        # 中证的股息率文件不覆盖创业板指，避免每次请求已确认不存在的文件。
-        if code == "399006":
+        # 中证的股息率文件不覆盖创业板指/深证成指，避免每次请求
+        # 已确认不存在的文件。
+        if code in ("399006", "399001"):
             return None
 
         def load() -> float | None:

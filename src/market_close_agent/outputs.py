@@ -98,6 +98,31 @@ def prune_reports(
     return removed
 
 
+def prune_old_daily_reports(
+    directory: Path, keep_date: date
+) -> list[Path]:
+    """Delete daily-report files older than the latest report date.
+
+    Only ``daily-YYYY-MM-DD.{html,md,json,png}`` files are touched;
+    morning/huijin/other reports and data files are never removed.
+    """
+    removed = []
+    for path in directory.iterdir() if directory.exists() else ():
+        if path.suffix not in {".md", ".json", ".html", ".png"}:
+            continue
+        match = re.fullmatch(r"daily-(\d{4}-\d{2}-\d{2})", path.stem)
+        if match is None:
+            continue
+        try:
+            report_date = date.fromisoformat(match[1])
+        except ValueError:
+            continue
+        if report_date < keep_date:
+            path.unlink(missing_ok=True)
+            removed.append(path)
+    return removed
+
+
 BUFFETT_TITLE = "巴菲特指数（资产证券化率）"
 BUFFETT_NOTE = (
     "分子为沪深北 A 股总市值，分母为中国大陆最近一个有数据的完整年度名义 GDP。"
@@ -151,7 +176,7 @@ def buffett_trend_png(trend: dict[str, Any], *, chinese: bool = False) -> bytes:
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.dates import AutoDateLocator, DateFormatter
     from matplotlib.figure import Figure
-    from matplotlib.ticker import PercentFormatter
+    from matplotlib.ticker import FuncFormatter, PercentFormatter
 
     figure = Figure(
         figsize=(7.2, 4.4 if chinese else 3.5),
@@ -182,6 +207,8 @@ def buffett_trend_png(trend: dict[str, Any], *, chinese: bool = False) -> bytes:
         color=orange, fontfamily=family,
     )
     right.yaxis.set_major_formatter(PercentFormatter(100, decimals=0))
+    axis.yaxis.set_major_formatter(
+        FuncFormatter(lambda value, _pos: f"{value:g}"))
     axis.tick_params(axis="y", colors=blue)
     right.tick_params(axis="y", colors=orange)
     locator = AutoDateLocator(minticks=4, maxticks=6)
@@ -229,59 +256,29 @@ def valuation_tables(valuation: dict[str, Any], trade_date: str) -> list[str]:
     lines = [
         "### 指数估值",
         "",
-        "| 指数 | 滚动市盈率 | PE日期 | 市盈率历史分位 | 分位区间 | 股息率 | 股息率日期 |",
-        "| --- | ---: | --- | ---: | --- | ---: | --- |",
+        "| 指数 | 滚动市盈率 | PE日期 | 近5年分位 | 近10年分位 | 样本起始 | 股息率 | 股息率日期 |",
+        "| --- | ---: | --- | ---: | ---: | --- | ---: | --- |",
     ]
     for index in valuation["indices"]:
-        pe = metric_with_unit(index["pe_ttm"], "倍")
-        pe_date = index.get("pe_date") or "—"
-        percentile = index["pe_percentile_5y"]
-        window = "近10年" if percentile is not None else "—"
-        if (available := index.get("pe_percentile_available")) is not None:
-            percentile = available
-            window = f"自 {index['pe_history_start']} 起"
-        dividend = metric_with_unit(index["dividend_yield_pct"], "%")
-        dividend_date = index.get("dividend_date") or "—"
         lines.append(
-            f"| {index['name']} | {pe} | {pe_date} | {metric_with_unit(percentile, '%')} | "
-            f"{window} | {dividend} | {dividend_date} |"
+            f"| {index['name']} | {metric_with_unit(index.get('pe_ttm'), '倍')} | "
+            f"{index.get('pe_date') or '—'} | "
+            f"{metric_with_unit(index.get('pe_percentile_5y'), '%')} | "
+            f"{metric_with_unit(index.get('pe_percentile_10y'), '%')} | "
+            f"{index.get('pe_history_start') or '—'} | "
+            f"{metric_with_unit(index.get('dividend_yield_pct'), '%')} | "
+            f"{index.get('dividend_date') or '—'} |"
         )
     lines.extend(
         [
             "",
-            "### 利率与汇率",
-            "",
-            "| 指标 | 数值 | 观测日期 | 近1月变化 |",
-            "| --- | ---: | --- | ---: |",
+            "分位为当前市盈率在近5年/近10年历史读数中的位置，样本不足10年的指数"
+            "按样本起始至今计算；市盈率取本地库中证指数官方滚动市盈率"
+            "（创业板指数、深证成指为乐咕乐股日频滚动市盈率；深证成指本地"
+            "历史缺失时取国证指数当期公布值，分位样本不足留空），"
+            "股息率为中证指数当期公布值，无公布值的指数留空。",
         ]
     )
-    def month_change(code: str) -> str:
-        change = valuation.get("rate_month_changes", {}).get(code)
-        if not change:
-            return "暂无"
-        if code == "usd_cny":
-            # 人民币的美元价值是 USD/CNY 报价的倒数，不能只翻转涨跌符号。
-            percent = -change["value"] / (1 + change["value"] / 100)
-            if abs(percent) < 0.005:
-                return "人民币相对美元基本持平"
-            direction = "升值" if percent > 0 else "贬值"
-            return f"人民币相对美元{direction}{abs(percent):.2f}%"
-        separator = " " if change["unit"] == "BP" else ""
-        return f"{change['value']:+.2f}{separator}{change['unit']}"
-
-    for code, name in (("cn", "中国10年期国债收益率"), ("us", "美国10年期国债收益率")):
-        rate = valuation["treasury_10y"].get(code)
-        value, observed = (
-            (f"{rate['percent']:.2f}%", rate["date"]) if rate else ("暂无", "—")
-        )
-        lines.append(f"| {name} | {value} | {observed} | {month_change(code)} |")
-    if "usd_cny_parity" in valuation:
-        rate = valuation["usd_cny_parity"]
-        parity, observed = (
-            (f"{rate:.4f}", trade_date) if rate is not None else ("暂无", "—")
-        )
-        lines.append(f"| 美元兑人民币中间价 | {parity} | {observed} | {month_change('usd_cny')} |")
-    lines.extend(["", "近1月按各指标观测日期回溯一个自然月，休市取此前最近可得值。利率变化单位为BP（1BP=0.01个百分点）；汇率变化展示人民币相对美元的升值或贬值幅度。"])
     return lines
 
 
@@ -664,8 +661,8 @@ def futures_position_table(rows: list[dict[str, Any]] | None) -> list[str]:
     ]
     for row in rows:
         lines.append(
-            f"| {row['scope']} | {row['long']:,} | {row['short']:,} | {row['net']:+,} | "
-            f"{row['long_change']:+,} | {row['short_change']:+,} | {row['net_change']:+,} |"
+            f"| {row['scope']} | {row['long']} | {row['short']} | {row['net']:+} | "
+            f"{row['long_change']:+} | {row['short_change']:+} | {row['net_change']:+} |"
         )
     return lines
 
@@ -691,7 +688,7 @@ def futures_comparison_table(rows: list[dict[str, Any]]) -> list[str]:
         positions = row["positions"]
         holdings = (
             [
-                f"{group[field]:+,}"
+                f"{group[field]:+}"
                 for group in positions
                 for field in ("net", "net_change")
             ]
@@ -748,32 +745,46 @@ def benchmark_sections(tracking: dict[str, Any]) -> list[str]:
     def percent(value: float | None) -> str:
         return f"{value:+.2f}%" if value is not None else "暂无"
 
+    ranks = tracking["index_rankings"]
+    by_name: dict[str, dict[str, float | None]] = {}
+    for window in ("5", "20", "60"):
+        for row in ranks.get(window, []):
+            by_name.setdefault(row["name"], {})[window] = row["percent"]
+    shared_leaders = {
+        row["name"] for row in ranks.get("5", [])[:3]
+        if row["percent"] is not None
+    } & {
+        row["name"] for row in ranks.get("20", [])[:3]
+        if row["percent"] is not None
+    }
+    ordered = sorted(
+        by_name.items(),
+        key=lambda item: (
+            item[1].get("20") is not None,
+            item[1].get("20") or 0.0,
+        ),
+        reverse=True,
+    )
     lines = [
         "## 宽基指数涨跌幅",
         "",
-        "| 5日排名 | 指数 | 近5日涨跌幅 | 20日排名 | 指数 | 近20日涨跌幅 |",
-        "| ---: | --- | ---: | ---: | --- | ---: |",
+        "按近20日涨跌幅从高到低排序，看最近资金更关注哪类宽基；"
+        "近5日与近20日同时排进前三的指数加粗标红。",
+        "",
+        "| 20日排名 | 指数 | 近5日 | 近20日 | 近60日 |",
+        "| ---: | --- | ---: | ---: | ---: |",
     ]
-    ranks = tracking["index_rankings"]
-    shared_leaders = {
-        row["name"] for row in ranks["5"][:3] if row["percent"] is not None
-    } & {
-        row["name"] for row in ranks["20"][:3] if row["percent"] is not None
-    }
-
-    def index_name(row: dict[str, Any]) -> str:
-        name = row["name"]
-        return f"**{name}**" if name in shared_leaders else name
-
-    for rank, (short, long) in enumerate(zip(ranks["5"], ranks["20"]), start=1):
-        short_rank = rank if short["percent"] is not None else "—"
-        long_rank = rank if long["percent"] is not None else "—"
+    for rank, (name, values) in enumerate(ordered, start=1):
+        label = f"**{name}**" if name in shared_leaders else name
+        shown_rank = rank if values.get("20") is not None else "—"
         lines.append(
-            f"| {short_rank} | {index_name(short)} | {percent(short['percent'])} | "
-            f"{long_rank} | {index_name(long)} | {percent(long['percent'])} |"
+            f"| {shown_rank} | {label} | {percent(values.get('5'))} | "
+            f"{percent(values.get('20'))} | {percent(values.get('60'))} |"
         )
     lines.extend(
         [
+            "",
+            "涨跌幅为价格指数收盘点位变化，不含股息。",
             "",
             "## “国家队”宽基ETF份额观察",
             "",
@@ -783,11 +794,40 @@ def benchmark_sections(tracking: dict[str, Any]) -> list[str]:
     return lines
 
 
+def futures_basis_section(basis: dict[str, Any] | None) -> list[str]:
+    if not basis or not basis.get("rows"):
+        note = (basis or {}).get("note") or "数据暂无。"
+        return ["### 期货基差（升贴水）", "", note]
+    lines = [
+        "### 期货基差（升贴水）",
+        "",
+        "基差 = 期货主力连续合约收盘价 − 现货指数收盘点位。期货比现货便宜叫贴水，"
+        "贴得越深，通常说明拿期货对冲、偏谨慎的资金越多；期货比现货贵叫升水，"
+        "短线情绪相对积极。",
+        "",
+        "| 品种 | 标的指数 | 日期 | 期货收盘 | 指数收盘 | 基差（点） | 基差率 |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: |",
+    ]
+    for row in basis["rows"]:
+        def num(value: float | None, digits: int = 2) -> str:
+            return "暂无" if value is None else f"{value:.{digits}f}"
+
+        rate = row.get("basis_pct")
+        lines.append(
+            f"| {row['contract']} | {row['index_name']} | {row['trade_date']} | "
+            f"{num(row.get('close'))} | {num(row.get('index_close'))} | "
+            f"{num(row.get('basis'))} | "
+            f"{'暂无' if rate is None else f'{rate:+.2f}%'} |"
+        )
+    lines.extend(["", basis.get("note") or ""])
+    return lines
+
+
 def wechat_article_shell(title: str, article: str) -> str:
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(title)}</title></head>
-<body style="margin:0;background:#f3f6fa;">
-<div style="max-width:760px;margin:auto;padding:12px 16px;font-family:system-ui,sans-serif;">
+<body style="margin:0;background:#f5f6f8;">
+<div style="box-sizing:border-box;max-width:680px;margin:auto;padding:12px 16px;font-family:system-ui,sans-serif;">
   <button type="button" id="copy" style="padding:8px 14px;cursor:pointer;">复制正文</button>
   <span id="copy-status" role="status" style="font-size:13px;margin-left:8px;"></span>
 </div>
@@ -816,67 +856,195 @@ def daily_wechat_html(
         item["title"]: b64encode(daily_analysis_png(item)).decode("ascii")
         for item in analyses or [] if item.get("primary")
     }
-    def inline(value: str) -> str:
-        return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escape(value))
+    title = lines[0].lstrip("# ").strip() if lines else "A股收盘日报"
+    return article_html(title, lines, analysis_images, png, eyebrow="")
 
-    def table_row(line: str, heading: bool) -> str:
+
+def daily_title(report: dict[str, Any]) -> str:
+    """Feature-led headline naming the report's signature modules."""
+    day = date.fromisoformat(str(report["trade_date"]))
+    return (
+        "每日数据复盘：宽基估值、两融比例、股债利差、股指期货等"
+        f"（{day.year}年{day.month}月{day.day}日更新）"
+    )
+
+
+def article_html(
+    page_title: str, lines: list[str], analysis_images: dict[str, str], png: bytes = b"",
+    *, highlight_changes: bool = False, eyebrow: str = "每日数据复盘",
+) -> str:
+    navy = "#1d3a5f"
+    ink = "#2b2b2b"
+    muted = "#8a919c"
+
+    def inline(value: str) -> str:
+        return re.sub(
+            r"\*\*(.+?)\*\*",
+            r'<strong style="color:#161616;font-weight:700;">\1</strong>',
+            escape(value),
+        )
+
+    def signed(value: str) -> str:
+        match = re.fullmatch(r"([+-])([\d.]+)(%| BP)?", value)
+        if not match or not float(match[2]):
+            return value.lstrip("+-") if match else value
+        color = "#c0392b" if match[1] == "+" else "#1e8449"
+        return f'<span style="color:{color};font-weight:600;">{value}</span>'
+
+    def table_row(line: str, heading: bool, row_index: int) -> str:
         tag = "th" if heading else "td"
-        fill = "background:#edf3fb;font-weight:600;" if heading else ""
+        zebra = "" if heading or row_index % 2 else "background:#f6f8fb;"
+
         def cell_content(cell: str) -> str:
-            rendered = inline(cell.strip())
+            raw = cell.strip()
+            rendered = inline(raw)
+            if re.fullmatch(r"[+-][\d.]+(?:%| BP)?", raw):
+                return signed(raw)
             if ranking_table:
                 rendered = rendered.replace(
-                    "<strong>", '<strong style="color:#B42318;font-weight:700;">'
+                    '<strong style="color:#161616;font-weight:700;">',
+                    '<strong style="color:#c0392b;font-weight:700;">',
                 )
             return rendered
 
+        def styled_cell(index: int, cell: str) -> str:
+            align = "left" if index == 0 else "right"
+            if heading:
+                style = (
+                    f"background:{navy};color:#fff;font-weight:600;"
+                    f"padding:8px 9px;white-space:nowrap;text-align:{align};"
+                    "font-size:12.5px;letter-spacing:.02em;"
+                )
+            else:
+                weight = "font-weight:600;color:#1f2a3a;" if index == 0 else ""
+                style = (
+                    "border-bottom:1px solid #e9edf2;padding:8px 9px;"
+                    f"white-space:nowrap;text-align:{align};{zebra}{weight}"
+                )
+            return f'<{tag} style="{style}">{cell_content(cell)}</{tag}>'
+
         cells = "".join(
-            f'<{tag} style="border:1px solid #d9e2ee;padding:6px 4px;{fill}">'
-            f"{cell_content(cell)}</{tag}>"
-            for cell in line.strip("|").split("|")
+            styled_cell(index, cell)
+            for index, cell in enumerate(line.strip("|").split("|"))
         )
         return f"<tr>{cells}</tr>"
 
+    note_prefixes = (
+        "图：", "分位为", "涨跌幅为", "涨跌家数与", "口径", "注：",
+        "数据来源", "样本", "备注",
+    )
     sections = []
     table = False
     ranking_table = False
+    row_index = 0
+    seen_title = False
+    seen_overview = False
     for line in [*lines, ""]:
         if line.startswith("|"):
             if not table:
-                ranking_table = line.startswith("| 5日排名 |")
-                sections.append('<table style="border-collapse:collapse;width:100%;font-size:12px;margin:10px 0 16px;table-layout:fixed;overflow-wrap:anywhere;">')
+                ranking_table = line.startswith("| 20日排名 |")
+                columns = len(line.strip("|").split("|"))
+                min_width = max(320, columns * 84)
+                row_index = 0
+                sections.append(
+                    '<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;'
+                    'margin:12px 0 16px;border:1px solid #e3e9f0;border-radius:8px;">'
+                    '<table style="border-collapse:collapse;width:100%;'
+                    f'min-width:{min_width}px;font-size:13px;line-height:1.5;'
+                    'color:#333;">'
+                )
             if not re.fullmatch(r"[|\s:\-]+", line):
-                sections.append(table_row(line, heading=not table))
+                sections.append(table_row(line, heading=row_index == 0,
+                                          row_index=row_index))
+                row_index += 1
             table = True
             continue
         if table:
-            sections.append("</table>")
+            sections.append("</table></div>")
             table = False
         if line == RISK_NOTICE:
-            sections.append(f'<p style="padding:12px;background:#fff6e5;color:#6b4a10;font-size:13px;">{inline(line)}</p>')
+            sections.append(
+                '<p style="margin:26px 0 0;padding:12px 14px;background:#faf7f0;'
+                'border:1px solid #efe6d4;border-radius:8px;color:#7a6f57;'
+                f'font-size:12.5px;line-height:1.7;">{inline(line)}</p>'
+            )
         elif line.startswith("#"):
             marker, title = line.split(" ", 1)
             level = len(marker)
-            size = {1: 26, 2: 20, 3: 16}[level]
-            sections.append(f'<h{level} style="margin:22px 0 9px;color:#173354;font-size:{size}px;line-height:1.45;">{inline(title)}</h{level}>')
-            if level == 3 and title in analysis_images:
-                sections.append(
-                    '<p style="margin:16px 0;"><img style="display:block;width:100%;height:auto;" '
-                    f'src="data:image/png;base64,{escape(analysis_images[title], quote=True)}" '
-                    f'alt="{escape(title, quote=True)}"></p>'
+            if level == 1:
+                seen_title = True
+                eyebrow_html = (
+                    '<p style="margin:0 0 8px;color:#2e6da4;font-size:12px;'
+                    f'font-weight:700;letter-spacing:.35em;">{escape(eyebrow)}</p>'
+                    if eyebrow else ""
                 )
+                sections.append(
+                    eyebrow_html
+                    + f'<h1 style="margin:0 0 14px;color:#161616;font-size:21px;'
+                    f'line-height:1.45;font-weight:800;">{inline(title)}</h1>'
+                    '<p style="margin:0 0 18px;border-bottom:3px solid '
+                    f'{navy};width:44px;"></p>'
+                )
+            elif level == 2:
+                sections.append(
+                    f'<h2 style="margin:30px 0 12px;padding:0 0 8px;'
+                    f'border-bottom:1px solid #dfe6ee;color:{navy};'
+                    'font-size:17px;line-height:1.4;font-weight:800;">'
+                    f'<span style="color:#2e6da4;">▎</span>{inline(title)}</h2>'
+                )
+            else:
+                sections.append(
+                    f'<h3 style="margin:20px 0 8px;color:#2c4a73;'
+                    'font-size:15px;line-height:1.45;font-weight:700;">'
+                    f'{inline(title)}</h3>'
+                )
+                if title in analysis_images:
+                    sections.append(
+                        '<p style="margin:10px 0 14px;"><img style="display:block;'
+                        'width:100%;height:auto;border:1px solid #e3e9f0;'
+                        'border-radius:8px;" '
+                        f'src="data:image/png;base64,{escape(analysis_images[title], quote=True)}" '
+                        f'alt="{escape(title, quote=True)}"></p>'
+                    )
         elif line:
-            sections.append(f'<p style="margin:8px 0 14px;">{inline(line)}</p>')
-            if line == BUFFETT_NOTE:
-                sections.append(buffett_chart_html(png))
+            plain = line.replace("**", "")
+            if seen_title and not seen_overview:
+                seen_overview = True
+                body = re.sub(
+                    r"(\d[\d.]*\s*(?:万亿元|万亿|亿元|%|家)?)",
+                    r'<strong style="color:#161616;font-weight:700;">\1</strong>',
+                    inline(line),
+                )
+                sections.append(
+                    '<p style="margin:0 0 16px;padding:14px 16px;'
+                    'background:#f2f6fb;border-left:4px solid #2e6da4;'
+                    f'border-radius:0 8px 8px 0;color:{ink};'
+                    f'font-size:15.5px;line-height:1.75;">{body}</p>'
+                )
+            elif plain.startswith(note_prefixes) or line.startswith("**备注**"):
+                sections.append(
+                    '<p style="margin:10px 0 16px;padding:10px 12px;'
+                    'background:#f7f8fa;border-radius:6px;'
+                    f'color:{muted};font-size:12.5px;line-height:1.7;">'
+                    f'{inline(line)}</p>'
+                )
+            else:
+                sections.append(
+                    f'<p style="margin:9px 0 13px;color:{ink};'
+                    f'font-size:15px;line-height:1.78;">{inline(line)}</p>'
+                )
+                if line == BUFFETT_NOTE:
+                    sections.append(buffett_chart_html(png))
     article = "\n".join(sections)
     wrapped = (
-        '<section id="article" style="box-sizing:border-box;max-width:760px;'
-        "margin:auto;padding:18px 16px 30px;background:#fff;color:#26344a;"
-        "font-family:system-ui,'PingFang SC','Microsoft YaHei',sans-serif;"
-        f'font-size:15px;line-height:1.75;">\n{article}\n</section>'
+        '<section id="article" style="box-sizing:border-box;max-width:680px;'
+        "margin:auto;padding:24px 18px 34px;background:#fff;color:#2b2b2b;"
+        "font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',"
+        "'Hiragino Sans GB','Microsoft YaHei','Noto Sans SC',sans-serif;"
+        'font-size:15px;line-height:1.78;word-break:break-word;">\n'
+        f"{article}\n</section>"
     )
-    return wechat_article_shell("公众号版 A 股收盘日报", wrapped)
+    return wechat_article_shell(page_title, wrapped)
 
 
 def daily_report(directory: Path, report: dict[str, Any]) -> list[Path]:
@@ -892,53 +1060,81 @@ def daily_report(directory: Path, report: dict[str, Any]) -> list[Path]:
     def display(value: float | None) -> str:
         if value is None:
             return "暂无"
-        return f"{value:,}" if isinstance(value, int) else f"{value:,.2f}"
+        return f"{value}" if isinstance(value, int) else f"{value:.2f}"
 
     metrics = report["metrics"]
     previous = report["previous_session"] or {}
     turnover = metrics["total_turnover_cny"]
-    turnover_text = "暂无" if turnover is None else f"{turnover / 1e12:.2f}万亿"
+    turnover_text = "暂无" if turnover is None else f"{turnover / 1e12:.2f}万亿元"
     previous_turnover = (
         None if metrics["missing_turnover"] else previous.get("turnover_cny")
     )
     comparison = turnover_change(turnover, previous_turnover)
     limits = report["closing_limits"]
     breadth = (
-        f"上涨{metrics['advancing']:,}家，下跌{metrics['declining']:,}家"
-        f"，平盘{metrics['unchanged']:,}家"
+        f"上涨{metrics['advancing']}家，下跌{metrics['declining']}家"
+        f"，平盘{metrics['unchanged']}家"
     )
     middle = metrics["median_return_pct"]
     median_return = "暂无" if middle is None else f"{middle:.2f}%"
     limit_summary = (
         "涨停、跌停家数暂无"
         if limits is None
-        else f"涨停{limits['up']:,}家，跌停{limits['down']:,}家"
+        else f"涨停{limits['up']}家，跌停{limits['down']}家"
     )
     overview = (
-        f"今天A股成交量{turnover_text}，{comparison}，"
-        f"涨跌幅中位数{median_return}，{breadth}，{limit_summary}。"
+        f"今天A股成交量{turnover_text}，{comparison}。"
+        f"个股涨跌幅中位数{median_return}，{breadth}，{limit_summary}。"
     )
+    from .daily_modules import MARGIN_INTRO
+
+    modules = report.get("daily_modules") or {}
+    analyses = [
+        modules[key] for key in ("erp", "margin", "copper_oil")
+        if isinstance(modules.get(key), dict)
+    ] or report.get("market_analysis", [])
+
+    def analysis_section(key: str, heading: str) -> list[str]:
+        item = modules.get(key)
+        if not isinstance(item, dict):
+            return []
+        body = item["markdown"].split("\n", 1)[1].strip().splitlines()
+        return ["", f"## {heading}", "", f"### {item['title']}", "", *body]
+
     lines = [
-        f"# {report['trade_date']} A股收盘日报",
+        f"# {daily_title(report)}",
         "",
         overview,
+        "",
     ]
-    if (valuation := report.get("valuation")) is not None:
+    valuation = report.get("valuation")
+    if valuation is not None:
+        if modules.get("valuation_indices"):
+            valuation = {**valuation, "indices": modules["valuation_indices"]}
         lines.extend(
             [
-                "",
                 "## 市场估值锚",
                 "",
                 *valuation_tables(valuation, report["trade_date"]),
             ]
         )
+    lines.extend(analysis_section("erp", "股债性价比"))
     if (tracking := report.get("benchmark_tracking")) is not None:
         lines.extend(["", *benchmark_sections(tracking)])
+    margin = modules.get("margin")
+    if isinstance(margin, dict):
+        body = margin["markdown"].split("\n", 1)[1].strip().splitlines()
+        lines.extend([
+            "", "## 两融数据", "", MARGIN_INTRO, "",
+            f"### {margin['title']}", "", *body,
+        ])
+    lines.extend(["", "## 股指期货数据", ""])
+    lines.extend(futures_basis_section(modules.get("futures_basis")))
     if "futures_positions" in report:
         lines.extend(
             [
                 "",
-                "## 股指期货持仓",
+                "### 股指期货持仓",
                 "",
                 *futures_position_table(report["futures_positions"]),
             ]
@@ -947,12 +1143,13 @@ def daily_report(directory: Path, report: dict[str, Any]) -> list[Path]:
             lines.extend(["", *futures_comparison_table(history)])
         if frequencies := report.get("futures_position_frequencies"):
             lines.extend(["", *futures_frequency_table(frequencies)])
-    if valuation is not None:
-        if "buffett_indicator" in valuation:
-            lines.extend([
-                "", f"## {BUFFETT_TITLE}", "",
-                f"**{buffett_summary(valuation['buffett_indicator'])}**", "", BUFFETT_NOTE,
-            ])
+    lines.extend(analysis_section("copper_oil", "铜油比与巴菲特指数"))
+    if valuation is not None and "buffett_indicator" in valuation:
+        lines.extend([
+            "", f"### {BUFFETT_TITLE}", "",
+            f"**{buffett_summary(valuation['buffett_indicator'])}**", "",
+            BUFFETT_NOTE,
+        ])
     if report["watchlist"]:
         lines.extend(["", "## 自选股", ""])
     for row in report["watchlist"]:
@@ -964,12 +1161,6 @@ def daily_report(directory: Path, report: dict[str, Any]) -> list[Path]:
                 f" · 涨跌幅（%）{display(row['change_pct'])}"
                 f" · 成交量（股）{display(row['volume_shares'])}"
             )
-    analyses = report.get("market_analysis", [])
-    if analyses:
-        lines.extend(["", "## 市场分析"])
-        for item in analyses:
-            lines.extend(["", f"### {item['title']}", ""])
-            lines.extend(item["markdown"].split("\n", 1)[1].strip().splitlines())
     lines.extend(["", RISK_NOTICE])
     write_bytes(paths[1], ("\n".join(lines) + "\n").encode())
     png = buffett_trend_png(report.get("buffett_trend", {}))

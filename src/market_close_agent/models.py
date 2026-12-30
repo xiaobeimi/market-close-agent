@@ -3,15 +3,20 @@ from typing import NotRequired, TypedDict
 from zoneinfo import ZoneInfo
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
+# Daily-report valuation anchors, in the fixed broad-index order
+# (中证红利 is a style index and closes the table).
 VALUATION_INDICES = {
     "000985": "中证全指（全A代表）",
+    "000001": "上证指数",
+    "399006": "创业板指数",
+    "399001": "深证成指",
+    "000688": "科创50",
     "000016": "上证50",
     "000300": "沪深300",
-    "399006": "创业板",
-    "000688": "科创50",
     "000905": "中证500",
     "000852": "中证1000",
     "932000": "中证2000",
+    "000922": "中证红利",
 }
 
 

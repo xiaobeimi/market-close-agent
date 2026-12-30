@@ -12,6 +12,7 @@ from bs4 import BeautifulSoup
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.dates import AutoDateLocator, DateFormatter
 from matplotlib.figure import Figure
+from matplotlib.ticker import FuncFormatter
 
 from .douyin import chinese_font
 from .market_analysis import (
@@ -112,7 +113,7 @@ def spread_data(transport: Requests, end: date) -> dict[str, Any]:
     return {
         "title": TITLE,
         "markdown": f"# {TITLE}\n\n截至 **{latest.day}**，股债收益差为 **{latest.spread:.2f} 个百分点**，"
-                    f"近10年中位数为 **{middle:.2f} 个百分点**。同日上证指数收于 **{latest.shanghai_close:,.2f} 点**。",
+                    f"近10年中位数为 **{middle:.2f} 个百分点**。同日上证指数收于 **{latest.shanghai_close:.2f} 点**。",
         "primary": series("股债收益差", "百分点", days, [p.spread for p in points]),
         "secondary": series("上证指数", "点", days, [p.shanghai_close for p in points]),
         "levels": [{"label": "近10年中位数", "value": middle}],
@@ -176,7 +177,7 @@ def copper_oil_data(transport: Requests, end: date) -> dict[str, Any]:
         "title": COPPER_OIL_TITLE,
         "markdown": f"# {COPPER_OIL_TITLE}\n\n截至 **{latest.day}**，铜油比为 **{latest.ratio:.2f}**，"
                     f"近5年中位数为 **{median(p.ratio for p in points):.2f}**。"
-                    f"同日沪深300收于 **{latest.csi300:,.2f} 点**。",
+                    f"同日沪深300收于 **{latest.csi300:.2f} 点**。",
         "primary": series("沪深300", "点", days, [p.csi300 for p in points]),
         "secondary": series("铜油比", "", days, [p.ratio for p in points]),
     }
@@ -237,6 +238,8 @@ def daily_analysis_figure(analysis: dict[str, Any]) -> Figure:
         lines += target.plot(days, values, color=color, lw=1.5, label=label)
         target.scatter(days[-1], values[-1], color=color, s=18, zorder=3)
         target.set_ylabel(label, color=color, fontfamily=fonts)
+        target.yaxis.set_major_formatter(
+            FuncFormatter(lambda value, _pos: f"{value:g}"))
         target.tick_params(axis="y", colors=color)
         target.spines["top"].set_visible(False)
     for level, color in zip(analysis.get("levels", []), ("#64748B", "#996011", "#7C3AED")):

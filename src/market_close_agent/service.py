@@ -213,9 +213,23 @@ class MarketService:
             observation = date.fromisoformat(eligible[-1])
             sample = eligible[:-1]
             pe = history[eligible[-1]]
+
+            def monthly_percentile(years: int) -> float | None:
+                cutoff = observation.replace(
+                    year=observation.year - years,
+                    day=28 if (observation.month, observation.day) == (2, 29)
+                    else observation.day,
+                ).isoformat()
+                window = [key for key in sample if key >= cutoff]
+                return (
+                    100 * sum(history[key] <= pe for key in window) / len(window)
+                    if window else None
+                )
+
             return {
                 "pe_ttm": pe, "pe_date": eligible[-1],
-                "pe_percentile_5y": None,
+                "pe_percentile_5y": monthly_percentile(5),
+                "pe_percentile_10y": monthly_percentile(10),
                 "pe_percentile_available": (
                     100 * sum(history[key] <= pe for key in sample) / len(sample)
                     if sample else None
@@ -233,19 +247,34 @@ class MarketService:
             session for session in prior_sessions if session < observation_key
         ]
         observed = [session for session in sample_sessions if session in history]
-        percentile = None
-        if observed and observed == sample_sessions[-len(observed) :]:
-            percentile = (
+
+        def percentile(years: int) -> float | None:
+            cutoff = observation.replace(
+                year=observation.year - years,
+                day=28 if (observation.month, observation.day) == (2, 29)
+                else observation.day,
+            ).isoformat()
+            window = [session for session in observed if session >= cutoff]
+            expected = [
+                session for session in sample_sessions if session >= cutoff
+            ]
+            if not window or window != expected[-len(window):]:
+                return None
+            return (
                 100
-                * sum(history[session] <= pe for session in observed)
-                / len(observed)
+                * sum(history[session] <= pe for session in window)
+                / len(window)
             )
+
         full_history = len(observed) == len(sample_sessions)
         return {
             "pe_ttm": pe,
             "pe_date": observation_key,
-            "pe_percentile_5y": percentile if full_history else None,
-            "pe_percentile_available": percentile if not full_history else None,
+            "pe_percentile_5y": percentile(5),
+            "pe_percentile_10y": percentile(10),
+            "pe_percentile_available": (
+                percentile(10) if not full_history else None
+            ),
             "pe_history_start": observed[0] if observed else None,
             "pe_history_observations": len(observed),
         }
@@ -328,6 +357,23 @@ class MarketService:
         indices = []
         for code, name in VALUATION_INDICES.items():
             index_key = f"{code}:{key}"
+            # 深证成指无中证PE历史/股息率文件，在线抓取必然为空；
+            # PE由本地库乐咕乐股日频序列（index-valuation落库）提供，
+            # 缺失时由国证快照兜底当期值，见 daily_modules。
+            if code == "399001":
+                indices.append(
+                    {
+                        "code": code,
+                        "name": name,
+                        "pe_ttm": None,
+                        "pe_percentile_5y": None,
+                        "pe_percentile_10y": None,
+                        "pe_history_observations": 0,
+                        "dividend_yield_pct": None,
+                        "dividend_date": None,
+                    }
+                )
+                continue
             pe = self.cached_daily_data(
                 "index_pe_10y",
                 index_key,
@@ -374,6 +420,7 @@ class MarketService:
                     "name": name,
                     "pe_ttm": None,
                     "pe_percentile_5y": None,
+                    "pe_percentile_10y": None,
                     "pe_history_observations": 0,
                     **(pe or {}),
                     "dividend_yield_pct": None,

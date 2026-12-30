@@ -164,7 +164,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("浦发银行", html)
         markdown = markdown_path.read_text()
         sections = markdown.strip().split("\n\n")
-        title, overview, valuation_title = sections[:3]
+        title, overview = sections[:2]
+        valuation_title = next(
+            section for section in sections if section == "## 市场估值锚")
         risk_notice = sections[-1]
         self.assertEqual(
             "**股市有风险，投资需谨慎。本文仅作为自己对市场理解的记录，"
@@ -176,10 +178,10 @@ class WorkflowTest(unittest.TestCase):
         )[0]
         watch_title, watch_row = sections[-3:-1]
         self.assertGreater(html.index("股市有风险，投资需谨慎"), html.index("浦发银行"))
-        self.assertEqual("# 2026-12-04 A股收盘日报", title)
+        self.assertEqual("# 每日数据复盘：宽基估值、两融比例、股债利差、股指期货等（2026年12月4日更新）", title)
         self.assertEqual(
-            "今天A股成交量2.00万亿，较上一交易日减少5000.00亿元，降幅20.00%，"
-            "涨跌幅中位数0.50%，上涨1家，下跌1家，平盘0家，涨停、跌停家数暂无。",
+            "今天A股成交量2.00万亿元，较上一交易日减少5000.00亿元，降幅20.00%。"
+            "个股涨跌幅中位数0.50%，上涨1家，下跌1家，平盘0家，涨停、跌停家数暂无。",
             overview,
         )
         self.assertEqual("## 自选股", watch_title)
@@ -187,29 +189,30 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual("## 市场估值锚", valuation_title)
         self.assertIn(
             "| 中证全指（全A代表） | 15.00倍 | 2026-12-04 | 66.67% | "
-            "自 2021-12-06 起 | 1.94% | 2026-12-04 |",
+            "66.67% | 2021-12-06 | 1.94% | 2026-12-04 |",
             valuation,
         )
-        self.assertIn(
-            "| 中国10年期国债收益率 | 1.56% | 2026-12-04 |",
-            valuation,
-        )
-        self.assertIn("| 美国10年期国债收益率 | 5.08% | 2026-12-03 |", valuation)
-        self.assertIn("| 美元兑人民币中间价 | 6.7050 | 2026-12-04 |", valuation)
+        self.assertNotIn("利率与汇率", valuation)
+        self.assertNotIn("中国10年期国债收益率", valuation)
+        self.assertNotIn("美元兑人民币中间价", valuation)
         self.assertIn("| 中证2000 |", valuation)
         self.assertIn("| 科创50 |", valuation)
         self.assertEqual(
-            ["中证全指（全A代表）", "上证50", "沪深300", "创业板", "科创50",
-             "中证500", "中证1000", "中证2000"],
+            ["中证全指（全A代表）", "上证指数", "创业板指数", "深证成指",
+             "科创50",
+             "上证50", "沪深300", "中证500", "中证1000", "中证2000",
+             "中证红利"],
             [row["name"] for row in result["valuation"]["indices"]],
         )
         self.assertLess(valuation.index("| 上证50 |"), valuation.index("| 沪深300 |"))
-        self.assertLess(valuation.index("| 创业板 |"), valuation.index("| 科创50 |"))
+        self.assertLess(valuation.index("| 创业板指数 |"), valuation.index("| 深证成指 |"))
+        self.assertLess(valuation.index("| 深证成指 |"), valuation.index("| 科创50 |"))
         tail_headings = [
-            (2, "股指期货持仓"),
+            (2, "股指期货数据"),
+            (3, "股指期货持仓"),
             (3, "最近5个交易日持仓与标的指数涨跌"),
             (3, "净持仓变化与下一交易日指数涨跌频率"),
-            (2, "巴菲特指数（资产证券化率）"),
+            (3, "巴菲特指数（资产证券化率）"),
             (2, "自选股"),
         ]
         markdown_positions = [
@@ -228,7 +231,7 @@ class WorkflowTest(unittest.TestCase):
             self.assertNotIn("微盘股", text)
         self.assertIn("## 宽基指数涨跌幅", sections)
         etf_section = markdown.split("## “国家队”宽基ETF份额观察\n", 1)[1]
-        etf_section = etf_section.split("## 股指期货持仓\n", 1)[0].strip()
+        etf_section = etf_section.split("## 股指期货数据\n", 1)[0].strip()
         self.assertEqual(
             "**备注** 交易所接口已改为凌晨前公布当日ETF份额数据，明早的文章会跟踪国家队宽基ETF持仓。",
             etf_section,
@@ -253,8 +256,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(2, self.providers.market.call_count)
         self.assertEqual(2, self.providers.closing_limits.call_count)
         self.providers.market_totals.assert_called_once_with(date(2026, 12, 3))
-        self.assertEqual(8, self.providers.index_pe_history.call_count)
-        self.assertEqual(8, self.providers.index_dividend_yield.call_count)
+        self.assertEqual(10, self.providers.index_pe_history.call_count)
+        self.assertEqual(10, self.providers.index_dividend_yield.call_count)
         self.assertEqual(
             [self.today, date(2026, 11, 4), date(2026, 11, 3)],
             [call.args[0] for call in self.providers.treasury_yields.call_args_list],
@@ -262,12 +265,12 @@ class WorkflowTest(unittest.TestCase):
         self.providers.usd_cny_parity.assert_called_once_with(self.today)
         self.assertEqual(20, self.providers.futures_ranks.call_count)
 
-    def test_shared_top_three_indices_are_bold_and_colored_in_both_rankings(self):
+    def test_shared_top_three_indices_are_bold_and_colored_in_ranking(self):
         def rows(names):
             return [{"name": name, "percent": 1.0} for name in names]
 
         for long_names, expected in (
-            (["科创50", "沪深300", "中证500", "上证50"], 2),
+            (["科创50", "沪深300", "中证500", "上证50"], 1),
             (["科创50", "中证1000", "中证2000", "上证50"], 0),
         ):
             lines = benchmark_sections({"index_rankings": {
@@ -280,7 +283,7 @@ class WorkflowTest(unittest.TestCase):
             self.assertNotIn("**科创50**", markdown)
             html = daily_wechat_html(lines, b"")
             self.assertEqual(expected, html.count(
-                '<strong style="color:#B42318;font-weight:700;">沪深300</strong>'
+                '<strong style="color:#c0392b;font-weight:700;">沪深300</strong>'
             ))
 
     def test_chinext_valuation_uses_available_monthly_pe_without_filling_sessions(self):
@@ -318,14 +321,9 @@ class WorkflowTest(unittest.TestCase):
             "treasury_10y": {"cn": {"date": "2026-03-31", "percent": 1.9}},
             "usd_cny_parity": 7.07, "rate_month_changes": changes,
         }, "2026-03-31"))
-        self.assertIn("| 中国10年期国债收益率 | 1.90% | 2026-03-31 | +10.00 BP |", rendered)
-        self.assertIn("| 美元兑人民币中间价 | 7.0700 | 2026-03-31 | 人民币相对美元贬值0.99% |", rendered)
-        for quote_change, expected in ((-1, "人民币相对美元升值1.01%"), (0, "人民币相对美元基本持平")):
-            rendered = "\n".join(valuation_tables({
-                "indices": [], "treasury_10y": {}, "usd_cny_parity": 7.0,
-                "rate_month_changes": {"usd_cny": {"value": quote_change, "unit": "%"}},
-            }, "2026-03-31"))
-            self.assertIn(expected, rendered)
+        self.assertNotIn("利率与汇率", rendered)
+        self.assertNotIn("中国10年期国债收益率", rendered)
+        self.assertNotIn("美元兑人民币中间价", rendered)
 
     def test_rate_month_changes_do_not_use_stale_or_missing_baselines(self):
         self.providers.treasury_yields.return_value = {
@@ -441,6 +439,7 @@ class WorkflowTest(unittest.TestCase):
                 "pe_ttm": 15.0,
                 "pe_date": "2026-12-03",
                 "pe_percentile_5y": 100.0,
+                "pe_percentile_10y": 100.0,
                 "pe_percentile_available": None,
                 "pe_history_start": "2026-12-02",
                 "pe_history_observations": 1,
@@ -1407,6 +1406,63 @@ class WorkflowTest(unittest.TestCase):
         ):
             response = transport.get("tencent", "https://example.test")
         self.assertEqual(200, response.status_code)
+        self.assertEqual(3, transport.session.get.call_count)
+        self.assertEqual([1, 2], [call.args[0] for call in sleep.call_args_list])
+
+    def test_sse_get_uses_longer_connect_timeout(self):
+        transport = Requests(self.store, interval=0)
+        self.addCleanup(transport.close)
+        response = requests.Response()
+        response.status_code = 200
+        response.url = "https://query.sse.com.cn/commonQuery.do"
+        transport.session.get = Mock(return_value=response)
+        transport.get("sse", "https://query.sse.com.cn/commonQuery.do")
+        self.assertEqual((20, 30), transport.session.get.call_args.kwargs["timeout"])
+        with patch("market_close_agent.providers.uses_fake_ip", return_value=False):
+            transport.get("szse", "https://www.szse.cn/api/report/ShowReport/data")
+        self.assertEqual((20, 30), transport.session.get.call_args.kwargs["timeout"])
+
+    def test_szse_get_bypasses_fake_ip_dns(self):
+        transport = Requests(self.store, interval=0)
+        self.addCleanup(transport.close)
+        transport.session.get = Mock(side_effect=AssertionError("fake-ip path"))
+        response = requests.Response()
+        response.status_code = 200
+        response.url = "https://www.szse.cn/api/report/ShowReport/data"
+        with (
+            patch("market_close_agent.providers.uses_fake_ip", return_value=True),
+            patch(
+                "market_close_agent.providers.get_via_real_ip", return_value=response
+            ) as direct,
+        ):
+            result = transport.get(
+                "szse",
+                "https://www.szse.cn/api/report/ShowReport/data",
+                {"txtQueryDate": "2017-05-08"},
+            )
+        self.assertIs(result, response)
+        direct.assert_called_once()
+        transport.session.get.assert_not_called()
+
+    def test_read_timeout_retries_with_exponential_backoff(self):
+        transport = Requests(self.store, interval=0)
+        self.addCleanup(transport.close)
+        response = requests.Response()
+        response.status_code = 200
+        response.url = "https://query.sse.com.cn/commonQuery.do"
+        transport.session.get = Mock(
+            side_effect=[
+                requests.ReadTimeout("Read timed out. (read timeout=8)"),
+                requests.ReadTimeout("Read timed out. (read timeout=8)"),
+                response,
+            ]
+        )
+        with (
+            patch("market_close_agent.providers.time.sleep") as sleep,
+            patch("market_close_agent.providers.random.uniform", return_value=0),
+        ):
+            result = transport.get("sse", "https://query.sse.com.cn/commonQuery.do")
+        self.assertEqual(200, result.status_code)
         self.assertEqual(3, transport.session.get.call_count)
         self.assertEqual([1, 2], [call.args[0] for call in sleep.call_args_list])
 

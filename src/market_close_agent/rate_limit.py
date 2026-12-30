@@ -8,7 +8,9 @@ from threading import RLock
 
 from .store import Store
 
-EASTMONEY_SOURCES = frozenset({"eastmoney", "eastmoney_index", "eastmoney_treasury"})
+EASTMONEY_SOURCES = frozenset(
+    {"eastmoney", "eastmoney_index", "eastmoney_treasury", "eastmoney_macro"}
+)
 EASTMONEY_SOURCE_MIN_INTERVAL = {"eastmoney_index": 10.0}
 MINUTE_WINDOW = 60.0
 FIVE_MINUTE_WINDOW = 300.0

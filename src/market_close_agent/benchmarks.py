@@ -38,8 +38,8 @@ ETF_CODES = {
     "sse": {code for code in TRACKED_ETFS if not code.startswith("15")},
     "szse": {code for code in TRACKED_ETFS if code.startswith("15")},
 }
-RETURN_WINDOWS = (5, 20)
-SHARE_WINDOWS = (1, *RETURN_WINDOWS)
+RETURN_WINDOWS = (5, 20, 60)
+SHARE_WINDOWS = (1, 5, 20)
 DAILY_RETURN_WINDOW = 5
 LOW_WINDOW = 60
 RECENT_WINDOW = 20

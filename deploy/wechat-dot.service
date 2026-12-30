@@ -1,0 +1,15 @@
+[Unit]
+Description=Prepare technology news and verify WeChat drafts
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/zhanghaobo_workbench
+ExecStart=/opt/miniconda/bin/python3 -I /root/zhanghaobo_workbench/dot_editor.py
+Environment=PATH=/opt/miniconda/bin:/usr/local/bin:/usr/bin:/bin
+UMask=0077
+TimeoutStartSec=8min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/root/zhanghaobo_workbench

@@ -1,0 +1,42 @@
+#warehouseHead{padding:20px 22px}
+#warehouseHead h3{font-size:16px}
+#warehouseHead .meta{margin-top:9px;color:#61718a}
+#warehouseHead .row{justify-content:space-between}
+#warehouseSummary{font-size:13px;color:#4e5d75;margin-top:8px;font-variant-numeric:tabular-nums}
+#warehouseSummary strong{font-size:23px;color:var(--accent);margin-right:4px}
+#warehouseSummary span{margin-left:10px;white-space:nowrap}
+#warehouseRun:empty{display:none}
+#warehouseRun p{color:#a93c42}
+.wh-tools,#warehouseFilters{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.wh-tools{justify-content:space-between;margin:21px 0 15px}
+#warehouseFilters button{font-size:13px;color:#5d6b82;padding:7px 11px;border-radius:7px}
+#warehouseFilters button[aria-pressed=true]{color:#214ed3;background:#e3ebff;font-weight:600}
+#warehouseSearch{width:208px;font-size:13px;padding:8px 11px}
+.wh-list{padding:0;overflow:hidden}
+.wh-list h3{background:#f9fbff;border-bottom:1px solid var(--line);padding:11px 20px;font-size:14px}
+.wh-entry{margin:0 20px;padding:12px 0}
+.wh-entry+.wh-entry{border-top:1px solid #edf0f6}
+.wh-line{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) minmax(270px,39%) auto;gap:14px}
+.wh-entry small{color:var(--muted);font-size:12px;display:block}
+.wh-date{display:flex;align-items:center;gap:10px;font-size:12px;color:#5e6b82;font-variant-numeric:tabular-nums}
+.wh-state{font-weight:500;background:#fff3da;color:#905508;border-radius:5px;padding:2px 8px}
+.wh-current{background:#e5f7f0;color:#09754c}
+.wh-error,.wh-stale{background:#ffedef;color:#b02e41}
+.wh-entry details,.wh-entry p{margin-top:5px}
+.wh-entry summary{cursor:pointer;color:#4564ac}
+.wh-entry details div{padding:5px 10px;background:#f7f9fd}
+.wh-entry .meta,#warehouseOther,#warehouseRun{overflow-wrap:anywhere}
+#warehouseOther>div{margin:12px 0}
+#warehouseOther .btn{height:auto;min-height:36px;padding-block:6px;white-space:normal}
+#warehouseOther .meta{margin-top:5px}
+@media(max-width:950px){
+  .wh-line{grid-template-columns:minmax(0,1fr) auto;gap:6px}
+  .wh-date{grid-column:1/-1;grid-row:2}
+  .wh-date:empty{display:none}
+  .wh-entry{margin:0 14px}
+  #warehouseHead{padding:14px}
+  #warehouseSearch{width:100%;margin-top:6px}
+  #warehouseSummary span{display:block;margin:0 0 6px}
+  #warehouseFilters button{padding:6px 8px}
+  .wh-line .btn{padding:0 10px}
+}
